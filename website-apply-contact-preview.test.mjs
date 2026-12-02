@@ -66,6 +66,9 @@ test('IT browser retry acknowledges before Chrome responds, deduplicates clicks 
   release();
   await new Promise(setImmediate);
   assert.equal(preparations,1);
+  assert.match(agent.status('fixture').message,/Step 1 of 3/);
+  assert.match(agent.showDocumentReview('fixture').message,/Step 2 of 3/);
+  assert.match(agent.showDocumentReview('fixture',{approved:true}).message,/Step 3 of 3/);
   assert.equal(agent.queueOnPage(123,options).id,queued.id);
   finish();
   await new Promise(setImmediate);

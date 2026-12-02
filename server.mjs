@@ -1385,16 +1385,19 @@ async function retryCurrentBrowserPage(input,{agent=websiteApply,account=null}={
           description:posting.text,jdSnapshot:posting.text,jdFetched:true,jdSource:posting.source,jdRetrievedAt:posting.retrievedAt,lastVerifiedAt:posting.retrievedAt};
         applicationPackage=await coverLetters.readPackage(preparedJob);
         if(!applicationPackage?.quality?.applicationReady){
+          agent.showDocumentReview(job.id);
           applicationPackage=await coverLetters.prepare(preparedJob,'',{scope:'full',posting});
           if(!applicationPackage?.quality?.applicationReady)
             throw new Error('Independent review did not clear these documents. No files were attached.');
           if(!unsaved)jobDb.upsertApplicationPackage(job.id,applicationPackage);
         }
       }
+      agent.showDocumentReview(job.id,{approved:true});
       await agent.prepareVisibleForm(job.id);
       await agent.attach(job.id,preparedJob,applicationPackage,language);
     } catch(error) {
-      agent.fail(job.id,error);
+      const needsRevision=error.code==='APPLICATION_REVIEW_REQUIRED'&&error.message.startsWith('The independent Codex review requested changes.');
+      agent.fail(job.id,needsRevision?new Error('The advert was read, but the independent review rejected the draft. No files were attached and nothing was submitted. Reopening the tab will not address this.'):error);
       logActivity({action:'website_apply.extension_retry',result:'error',jobId:job.id,detail:error.message});
     }
   }

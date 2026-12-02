@@ -444,7 +444,7 @@ export function createWebsiteApplyAgent({ workspace, coverLetters, profile, onEv
         if(!actual||actual!==normalizeTabUrl(expectedUrl))
           throw new Error('The selected Chrome tab changed. Open the correct posting before retrying.');
         if(fresh){
-          set(queued,'scanning_advert','Selected Chrome tab verified. Looking for the approved application documents.');
+          set(queued,'scanning_advert','Step 1 of 3: Reading the vacancy in the verified Chrome tab.');
           await prepare(queued.retryJob);
         }else await retryPage(pageId,{restartPreparation:prepare,verifiedPage:page});
       }catch(error){if(sessions.get(queued.jobId)===queued&&queued.status!=='closed')fail(queued.jobId,error);}
@@ -532,6 +532,12 @@ export function createWebsiteApplyAgent({ workspace, coverLetters, profile, onEv
       return opened;
     });
   }
+  function showDocumentReview(jobId,{approved=false}={}) {
+    const session=sessions.get(jobId);
+    if(session) return approved
+      ?set(session,'preparing_form','Step 3 of 3: Preparing the form with approved documents. Final submission still requires your confirmation.')
+      :set(session,'preparing_files','Step 2 of 3: Preparing and independently reviewing documents. This can take a few minutes; no files have been attached.');
+  }
   function fail(jobId,error) {
     const session=sessions.get(jobId);
     if(session) {
@@ -551,5 +557,5 @@ export function createWebsiteApplyAgent({ workspace, coverLetters, profile, onEv
     // normal Chrome Default profile.
     await chrome.close();
   }
-  return { start,startOnPage,queueOnPage,retryPage,attach,attachFiles:(jobId,job,files,language='de')=>activateFiles(jobId,job,files,language),posting,prepareVisibleForm,fail,confirmSubmit,close,status:jobId=>publicSession(sessions.get(jobId)),drive:jobId=>drive(sessions.get(jobId)) };
+  return { start,startOnPage,queueOnPage,retryPage,attach,attachFiles:(jobId,job,files,language='de')=>activateFiles(jobId,job,files,language),posting,prepareVisibleForm,showDocumentReview,fail,confirmSubmit,close,status:jobId=>publicSession(sessions.get(jobId)),drive:jobId=>drive(sessions.get(jobId)) };
 }
