@@ -29,7 +29,7 @@ test('Chrome reads the exact current vacancy, not suggested jobs or a different 
       </main>`}));
     await page.goto(url);
     const chrome={start:async()=>{},pages:async()=>[{id:123,url:page.url()}],
-      evaluate:(_,code)=>page.evaluate(typeof code==='string'?code:`(${code.toString()})()`),
+      evaluate:(_,code)=>page.evaluate(`(${String(code)})()`),
       tool:async action=>assert.fail(`Unexpected browser action: ${action}`)};
     const agent=createWebsiteApplyAgent({chromeClient:chrome,profile:{}});
     await agent.startOnPage({id:'current',url},123);

@@ -482,7 +482,9 @@ export function createWebsiteApplyAgent({ workspace, coverLetters, profile, onEv
   async function posting(jobId,{currentAdvert=false}={}) {
     return busy(async()=>{ const session=sessions.get(jobId); if(!session||!await pageExists(session.pageId)) throw new Error('The Google Chrome application tab is no longer open');
     if(currentAdvert){
-      const observed=await chrome.evaluate(session.pageId,`(${visibleBrowserAdvert.toString()})()`);
+      // The helper evaluates the source and invokes the resulting function.
+      // Passing an already-invoked expression makes it try to call the result.
+      const observed=await chrome.evaluate(session.pageId,visibleBrowserAdvert.toString());
       if(!observed?.text||normalizeTabUrl(observed.url)!==normalizeTabUrl(session.originUrl))
         throw new Error('Open the original vacancy with its full job description in this Chrome tab and try again. No application was submitted.');
       const advert={...observed,source:'exact vacancy rendered in the current Chrome tab',retrievedAt:new Date().toISOString()};

@@ -8,6 +8,7 @@ import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { chromium } from 'playwright';
 import { PDFDocument } from 'pdf-lib';
+import { createWebsiteApplyAgent } from './website-apply-agent.mjs';
 
 const executablePath=process.env.ALEX_JOB_TEST_CHROMIUM||chromium.executablePath();
 for(const directory of ['chrome-helper-extension','teaching-chrome-helper-extension']){
@@ -40,7 +41,11 @@ for(const directory of ['chrome-helper-extension','teaching-chrome-helper-extens
           inflight.get(id)?.(result,error);
           return reply(200,'{}','application/json');
         }
-        if(req.url==='/advert')return reply(200,'<iframe src="/entry"></iframe>');
+        if(req.url==='/advert')return reply(200,`<title>Fixture Infrastructure Engineer</title>
+          <aside><h2>Similar jobs</h2><p>Unrelated advert</p></aside>
+          <div><h1>Fixture Infrastructure Engineer</h1><p itemprop="hiringOrganization">Fixture Employer</p></div>
+          <section><h2>About this job</h2><p>Keep infrastructure running.</p><h3>Requirements</h3><p>Experience with Windows Server.</p></section>
+          <iframe src="/entry"></iframe>`);
         if(req.url==='/entry')return reply(200,'<a href="/form">Auf diese Stelle bewerben</a>');
         if(req.url==='/form')return reply(200,`<input type="file" aria-label="alex-fixture-cv" accept="application/pdf">
           <button type="button" onclick="document.querySelector('input').hidden=true; this.hidden=true; document.querySelector('form').hidden=false">Weiter</button>
@@ -80,6 +85,17 @@ for(const directory of ['chrome-helper-extension','teaching-chrome-helper-extens
       assert.deepEqual(await run('ping'),{ok:true,version:directory.startsWith('teaching')?'1.2.3':'1.2.8'});
       const {id:tabId}=await run('newPage',{url:origin+'/advert'});
       if(!directory.startsWith('teaching')){
+        const advertUrl=origin+'/advert';
+        const agent=createWebsiteApplyAgent({profile:{},chromeClient:{
+          start:()=>run('ping'),
+          pages:async()=> (await run('tabs')).tabs,
+          evaluate:(id,code)=>run('evaluate',{tabId:id,code:String(code)})
+        }});
+        await agent.startOnPage({id:'fixture',url:advertUrl},tabId);
+        const advert=await agent.posting('fixture',{currentAdvert:true});
+        assert.deepEqual([advert.url,advert.title,advert.company],[advertUrl,'Fixture Infrastructure Engineer','Fixture Employer']);
+        assert.match(advert.text,/Keep infrastructure running.*Experience with Windows Server/);
+        assert.doesNotMatch(advert.text,/Unrelated advert/);
         const worker=context.serviceWorkers()[0];
         const popup=await context.newPage();
         await popup.goto(new URL('/popup.html',worker.url()).href);
