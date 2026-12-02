@@ -1341,22 +1341,18 @@ async function retryCurrentBrowserPage(input,{agent=websiteApply,account=null}={
   const tabId=Number(input.tabId),url=validatedApplicationUrl(input.url);
   if(!Number.isInteger(tabId)||tabId<0) throw new Error('The active Chrome tab could not be identified');
   const language=input.language||'de';
-  function prepare(job,capturedPosting){
-    void prepareSelectedBrowserJob(job,capturedPosting);
+  return agent.queueOnPage(tabId,{expectedUrl:input.url,resolveJob,prepare:prepareSelectedBrowserJob});
+
+  function resolveJob(){
+    const requestedJobId=String(input.jobId||'').trim();
+    const bound=requestedJobId?jobDb.getJob(requestedJobId):null;
+    return bound&&sameWebPage(bound.url,url)?bound:{
+      id:`adhoc-${randomUUID()}`,
+      title:String(input.title||'Ad-hoc website application').trim(),
+      company:String(input.company||new URL(url).hostname).trim(),
+      location:'',url,applicationStatus:'Preparing'
+    };
   }
-  const existing=await agent.retryPage(tabId,{restartPreparation:prepare});
-  if(existing) return existing;
-  const requestedJobId=String(input.jobId||'').trim();
-  const bound=requestedJobId?jobDb.getJob(requestedJobId):null;
-  const job=bound&&sameWebPage(bound.url,url)?bound:{
-    id:`adhoc-${randomUUID()}`,
-    title:String(input.title||'Ad-hoc website application').trim(),
-    company:String(input.company||new URL(url).hostname).trim(),
-    location:'',url,applicationStatus:'Preparing'
-  };
-  const session=await agent.startOnPage(job,tabId,null,language);
-  prepare(job);
-  return session;
 
   async function prepareSelectedBrowserJob(job,capturedPosting){
     try {

@@ -4,6 +4,44 @@ import test from 'node:test';
 import { chromium } from 'playwright';
 import { createWebsiteApplyAgent } from './website-apply-agent.mjs';
 
+test('IT browser retry acknowledges before Chrome responds, deduplicates clicks and checks the exact tab before preparing',async()=>{
+  const url='https://careers.example.test/jobs/fixture';
+  let release,finish,pages=0,preparations=0,selectedUrl=url;
+  const chrome={pages:async()=>{
+    pages++;
+    await new Promise(resolve=>{release=resolve;});
+    return [{id:123,url:selectedUrl}];
+  }};
+  const agent=createWebsiteApplyAgent({chromeClient:chrome,profile:{}});
+  const options={expectedUrl:url,resolveJob:()=>({id:'fixture',url}),
+    prepare:async()=>{
+      preparations++;
+      await new Promise(resolve=>{finish=resolve;});
+      agent.fail('fixture',new Error('No approved package'));
+    }};
+  const queued=agent.queueOnPage(123,options);
+  assert.equal(queued.status,'opening');
+  assert.equal(agent.queueOnPage(123,options).id,queued.id);
+  assert.equal(pages,0);
+  await new Promise(setImmediate);
+  assert.equal(pages,1);
+  assert.equal(preparations,0);
+  release();
+  await new Promise(setImmediate);
+  assert.equal(preparations,1);
+  assert.equal(agent.queueOnPage(123,options).id,queued.id);
+  finish();
+  await new Promise(setImmediate);
+  assert.equal(agent.status('fixture').status,'failed');
+  selectedUrl='https://careers.example.test/jobs/not-this-job';
+  assert.equal(agent.queueOnPage(123,options).status,'retrying');
+  await new Promise(setImmediate);
+  release();
+  await new Promise(setImmediate);
+  assert.match(agent.status('fixture').message,/tab changed/);
+  assert.equal(preparations,1);
+});
+
 const systemChrome='C:\\Program Files\\Google\\Chrome\\Application\\chrome.exe';
 const executablePath=process.env.ALEX_JOB_TEST_CHROMIUM||
   (existsSync(chromium.executablePath())?chromium.executablePath():systemChrome);

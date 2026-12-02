@@ -365,22 +365,59 @@ export function createWebsiteApplyAgent({ workspace, coverLetters, profile, onEv
     if(applicationPackage) return attach(job.id,job,applicationPackage,language);
     set(session,'scanning_advert','Scanning this Chrome tab for the job description and application controls…'); return publicSession(session); });
   }
-  async function retryPage(pageId,{restartPreparation}={}) {
+  const normalizeTabUrl=value=>{try{const url=new URL(value);url.hash='';return url.href;}catch{return '';}};
+  function queueOnPage(pageId,{expectedUrl,resolveJob,prepare}) {
+    let session=[...sessions.values()].find(item=>item.pageId===pageId);
+    if(['checking_submission','submitted_unverified','submission_unknown','submitted','ready_for_final_confirmation'].includes(session?.status))
+      return publicSession(session);
+    if(session&&(session.queued||session.running||(!session.packageIdentity&&!['failed','closed'].includes(session.status))))
+      return publicSession(session);
+    if(session?.status==='closed') throw new Error('Open the original vacancy in a new Chrome tab before retrying.');
+    const fresh=!session;
+    if(fresh){
+      const job=resolveJob();
+      const previous=sessions.get(job.id);
+      if(previous&&(previous.queued||previous.running||!['closed','failed'].includes(previous.status)))
+        throw new Error('This vacancy already has an active Chrome attempt. Return to its original tab.');
+      session=createSession(job,pageId,'Checking the selected Chrome tab. You can close this popup while Alex Job works.');
+    }else{
+      clearInterval(session.timer);
+      set(session,'retrying','Checking the original application tab before retrying.');
+    }
+    session.queued=true;
+    const queued=session;
+    setImmediate(async()=>{
+      try{
+        const page=(await chrome.pages()).find(item=>item.id===pageId);
+        if(sessions.get(queued.jobId)!==queued||queued.status==='closed')return;
+        if(!page)throw new Error('The selected Google Chrome tab is no longer open.');
+        const actual=normalizeTabUrl(page.url);
+        if(!actual||actual!==normalizeTabUrl(expectedUrl))
+          throw new Error('The selected Chrome tab changed. Open the correct posting before retrying.');
+        if(fresh){
+          set(queued,'scanning_advert','Selected Chrome tab verified. Looking for the approved application documents.');
+          await prepare(queued.retryJob);
+        }else await retryPage(pageId,{restartPreparation:prepare,verifiedPage:page});
+      }catch(error){if(sessions.get(queued.jobId)===queued&&queued.status!=='closed')fail(queued.jobId,error);}
+      finally{queued.queued=false;}
+    });
+    return publicSession(session);
+  }
+  async function retryPage(pageId,{restartPreparation,verifiedPage}={}) {
     const session=[...sessions.values()].find(item=>item.pageId===Number(pageId));
     if(!session) return null;
     if(restartPreparation){
       if(['checking_submission','submitted_unverified','submission_unknown','submitted'].includes(session.status))throw new Error('This portal attempt is already recorded as submitted.');
-      const page=(await chrome.pages()).find(item=>item.id===session.pageId);
+      const page=verifiedPage||(await chrome.pages()).find(item=>item.id===session.pageId);
       if(!page)throw new Error('The selected Google Chrome tab is no longer open');
-      const normalize=value=>{try{const url=new URL(value);url.hash='';return url.href;}catch{return '';}};
-      const actual=normalize(page.url);
-      if(!actual||![...session.visitedUrls].some(url=>normalize(url)===actual))
+      const actual=normalizeTabUrl(page.url);
+      if(!actual||![...session.visitedUrls].some(url=>normalizeTabUrl(url)===actual))
         throw new Error('This tab is no longer on the original application. Open the correct posting in a new tab before retrying.');
       if(session.running||(!session.packageIdentity&&!['failed','retrying'].includes(session.status)))return publicSession(session);
       if(!session.packageIdentity){
         clearInterval(session.timer);
         const next=set(session,'scanning_advert','Retrying document preparation. No files will be attached until they pass review.');
-        restartPreparation(session.retryJob,session.postingSnapshot);
+        await restartPreparation(session.retryJob,session.postingSnapshot);
         return next;
       }
     }else if(!await pageExists(session.pageId)) throw new Error('The selected Google Chrome tab is no longer open');
@@ -450,5 +487,5 @@ export function createWebsiteApplyAgent({ workspace, coverLetters, profile, onEv
     // normal Chrome Default profile.
     await chrome.close();
   }
-  return { start,startOnPage,retryPage,attach,attachFiles:(jobId,job,files,language='de')=>activateFiles(jobId,job,files,language),posting,prepareVisibleForm,fail,confirmSubmit,close,status:jobId=>publicSession(sessions.get(jobId)),drive:jobId=>drive(sessions.get(jobId)) };
+  return { start,startOnPage,queueOnPage,retryPage,attach,attachFiles:(jobId,job,files,language='de')=>activateFiles(jobId,job,files,language),posting,prepareVisibleForm,fail,confirmSubmit,close,status:jobId=>publicSession(sessions.get(jobId)),drive:jobId=>drive(sessions.get(jobId)) };
 }
