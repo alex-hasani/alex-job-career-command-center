@@ -33,10 +33,10 @@ async function bridgeConnected() {
   if(!response.ok) throw new Error('Alex Job could not check the helper connection.');
   return Boolean((await response.json()).connected);
 }
-async function connectForRetry() {
-  await ensureOffscreen();
+async function connectForRetry(force=false) {
+  await ensureOffscreen(force);
   if(await bridgeConnected())return;
-  await ensureOffscreen(true);
+  if(!force)await ensureOffscreen(true);
   for(let i=0;i<8;i++){
     await new Promise(resolve=>setTimeout(resolve,300));
     if(await bridgeConnected())return;
@@ -85,12 +85,20 @@ async function startRetryFromPopup(input={}) {
   await saveRetryState({tabId,url:bound?.url||url,currentUrl:url,title:String(input.title||''),jobId:bound?.jobId||'',sessionId:bound?.sessionId||'',status:'starting',message:'Starting a fresh scan, fill and PDF upload…',startedAt:new Date().toISOString()});
   try {
     await connectForRetry();
-    const response=await fetch('http://127.0.0.1:8787/api/browser-helper/retry-current',{
+    const request=async()=> {
+      const response=await fetch('http://127.0.0.1:8787/api/browser-helper/retry-current',{
       method:'POST',
       headers:helperHeaders({'content-type':'application/json'}),
-      body:JSON.stringify({tabId,url,title:String(input.title||''),jobId:bound?.jobId||'',originUrl:bound?.url||''})
-    });
-    const result=await response.json().catch(()=>({}));
+      body:JSON.stringify({tabId,url,title:String(input.title||''),jobId:bound?.jobId||'',originUrl:bound?.url||''}),
+      signal:AbortSignal.timeout(30000)
+      });
+      return {response,result:await response.json().catch(()=>({}))};
+    };
+    let {response,result}=await request();
+    if(response.status===503&&result.code==='CHROME_HELPER_UNAVAILABLE'){
+      await connectForRetry(true);
+      ({response,result}=await request());
+    }
     if(!response.ok) throw new Error(result.error||'Alex Job could not start the browser agent.');
     const session=result.session||{};
     return saveRetryState({tabId,url:bound?.url||url,currentUrl:url,title:String(input.title||''),jobId:session.jobId||bound?.jobId||'',sessionId:session.id||'',status:session.status||'scanning_advert',message:session.message||'Started. You may close this popup; Alex Job will keep working.',startedAt:session.startedAt||new Date().toISOString()});

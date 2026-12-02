@@ -1739,7 +1739,7 @@ const server = http.createServer(async (req, res) => {
   } catch (error) {
     logActivity({ level:'error', action:req.method + ' ' + url.pathname, result:'failed', detail:error.message });
     const helperUnavailable=url.pathname==='/api/browser-helper/retry-current'&&
-      /^The normal-profile Chrome helper is not connected\./.test(error.message);
+      /^(?:The normal-profile Chrome helper is not connected\.|Chrome helper did not complete (?:ping|tabs) in time$)/.test(error.message);
     const status = helperUnavailable?503:['NEEDS_JOB_DESCRIPTION','STALE_CLIENT'].includes(error.code) ? 409 : (url.pathname.startsWith('/api/') ? 500 : 404);
     res.writeHead(status, {'content-type':'application/json','cache-control':'no-store'});
     const pdfDownloadFailed = url.pathname === '/api/application-package/download' && url.searchParams.get('format') === 'pdf';

@@ -77,7 +77,7 @@ for(const directory of ['chrome-helper-extension','teaching-chrome-helper-extens
         });
         pending.push({id,type,payload});
       });
-      assert.deepEqual(await run('ping'),{ok:true,version:directory.startsWith('teaching')?'1.2.3':'1.2.7'});
+      assert.deepEqual(await run('ping'),{ok:true,version:directory.startsWith('teaching')?'1.2.3':'1.2.8'});
       const {id:tabId}=await run('newPage',{url:origin+'/advert'});
       if(!directory.startsWith('teaching')){
         const worker=context.serviceWorkers()[0];
