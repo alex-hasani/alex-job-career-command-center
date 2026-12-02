@@ -1,8 +1,9 @@
 import { existsSync } from 'node:fs';
-import { readFile, stat } from 'node:fs/promises';
+import { readFile } from 'node:fs/promises';
 import { createHash, randomUUID } from 'node:crypto';
 import { chromeDevtoolsInternals } from './chrome-devtools-client.mjs';
 import { createChromeHelperClient } from './chrome-helper-client.mjs';
+import { assertEmployerPdfLayout } from '../application-pdf-layout.mjs';
 
 const FINAL=/\b(?:submit|send application|submit application|application abschicken|bewerbung absenden|bewerbung einreichen|jetzt verbindlich bewerben|envoyer (?:la )?candidature|invia(?:re)? (?:la )?candidatura|enviar (?:la )?(?:solicitud|candidatura))\b/i;
 const ADVANCE=/\b(?:next|continue|weiter|fortfahren|proceed|save and continue|speichern und weiter|lebenslauf hochladen|cv hochladen|resume upload|upload resume|upload cv|suivant|continuer|volgende|doorgaan|siguiente|continuar|avanti|prosegui|dalej)\b/i;
@@ -144,11 +145,12 @@ function uploadWasConfirmed(result,expectedCount) {
 function captchaRequiresAction({present=false,responseValues=[],checked=false,success=false}={}) {
   return Boolean(present)&&!Boolean(checked||success||(responseValues||[]).some(value=>String(value||'').trim().length>0));
 }
-async function preparedFileEvidence(files={}) {
+async function preparedFileEvidence(files={},generated=false) {
   const evidence={};
   for(const [kind,path] of Object.entries(files)) {
-    const [contents,details]=await Promise.all([readFile(path),stat(path)]);
-    evidence[kind]={path,name:String(path).split(/[\\/]/).pop(),size:details.size,sha256:createHash('sha256').update(contents).digest('hex')};
+    const contents=await readFile(path);
+    if(generated&&(kind==='cv'||kind==='letter'))await assertEmployerPdfLayout(contents,kind==='letter'?'coverLetter':kind);
+    evidence[kind]={path,name:String(path).split(/[\\/]/).pop(),size:contents.length,sha256:createHash('sha256').update(contents).digest('hex')};
   }
   return evidence;
 }
@@ -298,7 +300,7 @@ export function createWebsiteApplyAgent({ workspace, coverLetters, profile, onEv
     const notes=reviewedNotes===null?applicationNote(job,lang,applicantName,form.startAvailability?.[lang]||''):reviewedNotes;
     session.files=Object.fromEntries(Object.entries(files||{}).filter(([,path])=>Boolean(path)));
     if(!session.files.cv) throw new Error('A PDF resume is required for this browser helper');
-    session.fileEvidence=await preparedFileEvidence(session.files);
+    session.fileEvidence=await preparedFileEvidence(session.files,applicationVersion!=='user-source');
     session.packageIdentity={jobId:job.id,originUrl:session.originUrl,applicationVersion,files:Object.fromEntries(Object.entries(session.fileEvidence).map(([kind,item])=>[kind,{name:item.name,size:item.size,sha256:item.sha256}]))};
     const salaryNumber=form.desiredSalaryAnnualEur ? String(form.desiredSalaryAnnualEur) : '';
     session.values={name:applicantName,firstName:form.firstName||'',legalFirstName:form.legalFirstName||form.firstName||'',lastName:form.lastName||'',salutation:form.salutation?.[lang]||'',nationality:form.nationality?.[lang]||'',nationalityAlternatives:form.nationalityAlternatives||[],birthDate:form.birthDateDisplay?.[lang]||form.birthDate||'',birthDateIso:form.birthDate||'',highestQualification:form.highestQualification?.[lang]||'',drivingLicence:form.drivingLicence||'',relocation:form.relocation?.[lang]||'',businessTravel:form.businessTravel?.[lang]||'',sponsorshipRequired:form.sponsorshipRequired?.[lang]||'',residencePermit:form.residencePermit?.[lang]||'',euWorkPermit:form.euWorkPermit?.[lang]||'',weeklyHoursMin:form.weeklyHoursMin||'',weeklyHoursMax:form.weeklyHoursMax||'',commute:form.commute?.[lang]||'',salaryNegotiable:form.salaryNegotiable?.[lang]||'',germanLevel:form.germanLevel||'',englishLevel:form.englishLevel||'',email:profile.identity.email,phone:form.phoneInternational||profile.identity.phone,phoneNational:form.phoneNational||'',phoneSubscriber:form.phoneSubscriber||'',address:form.address||profile.identity.location,street:form.street||'',houseNumber:form.houseNumber||'',postalCode:form.postalCode||'',city:form.city||'',country:form.country?.[lang]||'',countryAlt:form.country?.[lang==='de'?'en':'de']||'',location:profile.identity.location,linkedin:profile.identity.linkedin,github:profile.identity.github,authorisation:profile.identity.workAuthorisation[lang],salaryNumber,salary:salaryNumber,startDate:startDate.display,startDateDisplay:startDate.display,startDateIso:startDate.iso,notes};

@@ -15,6 +15,7 @@ This repository is designed for technical review. All candidate details, employe
 - German and English CV and cover-letter generation from one evidence map
 - Versioned application packages, editable previews, DOCX/PDF exports, and restoration of earlier versions
 - Optional Fast Apply email preview with reviewed PDF attachments and explicit Gmail send confirmation
+- A4 page-size and page-count checks on generated PDFs before email or browser handoff; archive downloads and manually selected PDFs are unaffected
 - Strict separation of verified experience, transferable evidence, learning, gaps, and blockers
 - Local-only default binding and ignored runtime/private data
 - Separate user accounts with salted scrypt password hashes, server-side sessions, isolated resume uploads, and source-only ATS/job-description refinement
