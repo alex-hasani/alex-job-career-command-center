@@ -349,7 +349,7 @@ export function createWebsiteApplyAgent({ workspace, coverLetters, profile, onEv
     return activateFiles(jobId,job,{cv:cv.path,letter:letter.path},lang,applicationPackage.currentVersion,notes);
   }
   function createSession(job,pageId,message) {
-    const session={id:randomUUID(),jobId:job.id,pageId,originUrl:job.url,status:'opening',message,startedAt:new Date().toISOString(),updatedAt:new Date().toISOString(),steps:0,navigationCount:0,visitedUrls:new Set([job.url]),running:false,files:null,fileEvidence:null,packageIdentity:null,values:{},uploadedFileKinds:new Set(),uploadedFilePaths:new Set(),timer:null};
+    const session={id:randomUUID(),jobId:job.id,retryJob:job,pageId,originUrl:job.url,status:'opening',message,startedAt:new Date().toISOString(),updatedAt:new Date().toISOString(),steps:0,navigationCount:0,visitedUrls:new Set([job.url]),running:false,files:null,fileEvidence:null,packageIdentity:null,values:{},uploadedFileKinds:new Set(),uploadedFilePaths:new Set(),timer:null};
     sessions.set(job.id,session);
     return session;
   }
@@ -365,10 +365,25 @@ export function createWebsiteApplyAgent({ workspace, coverLetters, profile, onEv
     if(applicationPackage) return attach(job.id,job,applicationPackage,language);
     set(session,'scanning_advert','Scanning this Chrome tab for the job description and application controls…'); return publicSession(session); });
   }
-  async function retryPage(pageId) {
+  async function retryPage(pageId,{restartPreparation}={}) {
     const session=[...sessions.values()].find(item=>item.pageId===Number(pageId));
     if(!session) return null;
-    if(!await pageExists(session.pageId)) throw new Error('The selected Google Chrome tab is no longer open');
+    if(restartPreparation){
+      if(['checking_submission','submitted_unverified','submission_unknown','submitted'].includes(session.status))throw new Error('This portal attempt is already recorded as submitted.');
+      const page=(await chrome.pages()).find(item=>item.id===session.pageId);
+      if(!page)throw new Error('The selected Google Chrome tab is no longer open');
+      const normalize=value=>{try{const url=new URL(value);url.hash='';return url.href;}catch{return '';}};
+      const actual=normalize(page.url);
+      if(!actual||![...session.visitedUrls].some(url=>normalize(url)===actual))
+        throw new Error('This tab is no longer on the original application. Open the correct posting in a new tab before retrying.');
+      if(session.running||(!session.packageIdentity&&!['failed','retrying'].includes(session.status)))return publicSession(session);
+      if(!session.packageIdentity){
+        clearInterval(session.timer);
+        const next=set(session,'scanning_advert','Retrying document preparation. No files will be attached until they pass review.');
+        restartPreparation(session.retryJob,session.postingSnapshot);
+        return next;
+      }
+    }else if(!await pageExists(session.pageId)) throw new Error('The selected Google Chrome tab is no longer open');
     clearInterval(session.timer); session.running=false;
     set(session,'retrying','Retrying recognised fields and PDF uploads on this page…');
     if(session.files) {
@@ -386,7 +401,9 @@ export function createWebsiteApplyAgent({ workspace, coverLetters, profile, onEv
     const result=results[0],seen=new Set(),parts=[];
     for(const item of results){const text=`${item.text} ${item.emails||''}`.trim();if(text&&!seen.has(text)){seen.add(text);parts.push(text);}}
     const combined=parts.join(' ').slice(0,60000);
-    return {...result,text:combined,source:'exact posting rendered in Google Chrome, including embedded frames',retrievedAt:new Date().toISOString(),complete:combined.length>=900}; });
+    const posting={...result,text:combined,source:'exact posting rendered in Google Chrome, including embedded frames',retrievedAt:new Date().toISOString(),complete:combined.length>=900};
+    if(posting.complete)session.postingSnapshot=posting;
+    return posting; });
   }
   async function prepareVisibleForm(jobId) {
     return busy(async()=>{

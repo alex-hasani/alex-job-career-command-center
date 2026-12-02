@@ -2,7 +2,7 @@ import { helperConfig } from './profile-config.js';
 const button=document.querySelector('#retry');
 const status=document.querySelector('#status');
 document.querySelector('#profile').textContent=`Profile: ${helperConfig.displayName||helperConfig.username||'Default'}`;
-const activeStatuses=new Set(['starting','opening','scanning_advert','preparing_files','navigating_to_application','filling_form','retrying']);
+const activeStatuses=new Set(['starting','opening','scanning_advert','opening_application','preparing_files','preparing_form','navigating_to_application','filling_form','retrying']);
 
 function show(message,error=false) {
   status.textContent=message;

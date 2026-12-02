@@ -1340,7 +1340,11 @@ function sameWebPage(left,right) {
 async function retryCurrentBrowserPage(input,{agent=websiteApply,account=null}={}) {
   const tabId=Number(input.tabId),url=validatedApplicationUrl(input.url);
   if(!Number.isInteger(tabId)||tabId<0) throw new Error('The active Chrome tab could not be identified');
-  const existing=await agent.retryPage(tabId);
+  const language=input.language||'de';
+  function prepare(job,capturedPosting){
+    void prepareSelectedBrowserJob(job,capturedPosting);
+  }
+  const existing=await agent.retryPage(tabId,{restartPreparation:prepare});
   if(existing) return existing;
   const requestedJobId=String(input.jobId||'').trim();
   const bound=requestedJobId?jobDb.getJob(requestedJobId):null;
@@ -1350,29 +1354,31 @@ async function retryCurrentBrowserPage(input,{agent=websiteApply,account=null}={
     company:String(input.company||new URL(url).hostname).trim(),
     location:'',url,applicationStatus:'Preparing'
   };
-  const session=await agent.startOnPage(job,tabId,null,input.language||'de');
-  void (async()=>{
+  const session=await agent.startOnPage(job,tabId,null,language);
+  prepare(job);
+  return session;
+
+  async function prepareSelectedBrowserJob(job,capturedPosting){
     try {
-      const posting=await agent.posting(job.id);
+      const posting=capturedPosting||await agent.posting(job.id);
       await agent.prepareVisibleForm(job.id);
       const preparedJob={...job,title:job.title||posting.title||'Ad-hoc website application',description:posting.text,jdSnapshot:posting.text,jdFetched:true,jdSource:posting.source,jdRetrievedAt:posting.retrievedAt,lastVerifiedAt:posting.retrievedAt};
       if(account&&!account.usesCanonicalApplicationEvidence){
         if(!account.resume||account.resume.mime_type!=='application/pdf') throw new Error('This account needs a PDF resume before the personalised helper can upload files');
-        await agent.attachFiles(job.id,preparedJob,{cv:account.resume.stored_path},input.language||'de');
+        await agent.attachFiles(job.id,preparedJob,{cv:account.resume.stored_path},language);
         return;
       }
       let applicationPackage=await coverLetters.readPackage(preparedJob);
       if(!applicationPackage?.quality?.applicationReady) {
         applicationPackage=await coverLetters.prepare(preparedJob,'',{scope:'full',posting:{...posting,source:'exact posting rendered in local browser'}});
-        if(bound) jobDb.upsertApplicationPackage(bound.id,applicationPackage);
+        if(!String(job.id).startsWith('adhoc-')) jobDb.upsertApplicationPackage(job.id,applicationPackage);
       }
-      await agent.attach(job.id,preparedJob,applicationPackage,input.language||'de');
+      await agent.attach(job.id,preparedJob,applicationPackage,language);
     } catch(error) {
       agent.fail(job.id,error);
       logActivity({action:'website_apply.extension_retry',result:'error',jobId:job.id,detail:error.message});
     }
-  })();
-  return session;
+  }
 }
 async function updateApplicationLink(id,value) {
   const url=validatedApplicationUrl(value), state=await getCareerState();

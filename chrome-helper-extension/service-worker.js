@@ -45,7 +45,7 @@ async function connectForRetry() {
 }
 
 const retryStateKey='alexJobRetryState';
-const activeRetryStatuses=new Set(['starting','opening','scanning_advert','preparing_files','navigating_to_application','filling_form','retrying']);
+const activeRetryStatuses=new Set(['starting','opening','scanning_advert','opening_application','preparing_files','preparing_form','navigating_to_application','filling_form','retrying']);
 
 async function saveRetryState(state) {
   const next={...state,updatedAt:new Date().toISOString()};
@@ -62,10 +62,15 @@ async function refreshRetryState() {
   const current=await storedRetryState();
   if(!current?.jobId) return current;
   try {
-    const response=await fetch('http://127.0.0.1:8787/api/browser-helper/retry-status?id='+encodeURIComponent(current.jobId),{cache:'no-store',headers:helperHeaders({})});
+    const response=await fetch('http://127.0.0.1:8787/api/browser-helper/retry-status?id='+encodeURIComponent(current.jobId),{cache:'no-store',headers:helperHeaders({}),signal:AbortSignal.timeout(5000)});
     const result=await response.json().catch(()=>({}));
     if(response.ok&&result.session) {
       return saveRetryState({...current,status:result.session.status||current.status,message:result.session.message||current.message,sessionId:result.session.id||current.sessionId});
+    }
+    if(response.ok&&result.session===null&&activeRetryStatuses.has(current.status)&&current.status!=='starting'){
+      const latest=await storedRetryState();
+      if(latest?.updatedAt!==current.updatedAt)return latest;
+      return saveRetryState({...current,status:'failed',message:'The previous run is no longer active. Reopen the original vacancy in a new tab and try again.'});
     }
   } catch {}
   return current;

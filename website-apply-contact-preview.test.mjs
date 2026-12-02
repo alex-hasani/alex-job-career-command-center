@@ -8,6 +8,35 @@ const systemChrome='C:\\Program Files\\Google\\Chrome\\Application\\chrome.exe';
 const executablePath=process.env.ALEX_JOB_TEST_CHROMIUM||
   (existsSync(chromium.executablePath())?chromium.executablePath():systemChrome);
 
+test('IT retry restarts failed preparation once and retains the original vacancy after a form transition',async()=>{
+  const url='https://careers.example.test/jobs/fixture', form='https://careers.example.test/jobs/fixture/apply';
+  let pageUrl=url, prepCalls=0;
+  const chrome={start:async()=>{},pages:async()=>[{id:123,url:pageUrl}],
+    evaluateFrames:async()=>[{result:{text:'Vacancy description. '.repeat(60),url,title:'Fixture'}}]};
+  const agent=createWebsiteApplyAgent({chromeClient:chrome,profile:{}});
+  const job={id:'adhoc:fixture',title:'Fixture',url};
+  await agent.startOnPage(job,123);
+  const posted=await agent.posting(job.id);
+  const restartPreparation=(original,posting)=>{
+    prepCalls++;
+    assert.deepEqual(original,job);
+    assert.deepEqual(posting,posted);
+  };
+  const options={restartPreparation};
+  assert.equal((await agent.retryPage(123,options)).status,'scanning_advert');
+  assert.equal(prepCalls,0);
+  agent.fail(job.id,new Error('Document review unavailable'));
+  pageUrl=url+'#application';
+  const states=await Promise.all([agent.retryPage(123,options),agent.retryPage(123,options)]);
+  assert.ok(states.every(state=>state.status==='scanning_advert'&&state.jobId===job.id));
+  assert.equal(prepCalls,1);
+  agent.fail(job.id,new Error('Still no approved PDFs'));
+  pageUrl=form;
+  await assert.rejects(agent.retryPage(123,options),/no longer on the original application/);
+  assert.equal(prepCalls,1);
+  assert.equal(agent.status(job.id).status,'failed');
+});
+
 test('contact fields fill before document review on an inline German application form',
   {skip:!existsSync(executablePath),timeout:30000},async t=>{
     const browser=await chromium.launch({executablePath,headless:true});
