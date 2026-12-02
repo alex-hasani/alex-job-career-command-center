@@ -209,6 +209,55 @@ function applicationNote(job,lang,name,startAvailability) {
 }
 export function websiteApplyInternals() { return { FINAL, ADVANCE, START, LOGIN, fieldKindForHint, fileKindForHint, nextUploadKind, uploadKindsForHint, uploadedKindsFromPageText, uniqueUploadPlans, firstDayOfNextMonth, scalarValueForField, uploadWasConfirmed, captchaRequiresAction, preparedFileEvidence, verifyPreparedFileEvidence, applicationNote, applicationCandidateScore, isLegalConsentHint }; }
 
+// Serialized into the current tab. Keep it self-contained and use only visible
+// posting evidence, not the text of the whole page or surrounding job cards.
+function visibleBrowserAdvert(){
+  const clean=value=>String(value||'').replace(/\s+/g,' ').trim();
+  const key=value=>clean(value).toLowerCase();
+  const visible=node=>Boolean(node?.getClientRects().length&&node.innerText?.trim()&&getComputedStyle(node).visibility==='visible');
+  const headings=[...document.querySelectorAll('h1,h2,[role="heading"]')].filter(node=>visible(node)&&!node.closest('aside,nav,footer'));
+  const headingText=node=>clean(node.innerText);
+  const pageTitle=key(document.querySelector('meta[property="og:title"]')?.content||document.title);
+  const postingHeading=headings.find(node=>node.tagName==='H1'&&pageTitle.includes(key(node.innerText)))||
+    headings.find(node=>pageTitle.includes(key(node.innerText))&&key(node.innerText).length>=15)||
+    headings.find(node=>node.tagName==='H1');
+  if(!postingHeading)return null;
+  const title=headingText(postingHeading);
+  const items=[];
+  for(const script of document.querySelectorAll('script[type="application/ld+json"]')){
+    try {
+      const parsed=JSON.parse(script.textContent),pending=Array.isArray(parsed)?[...parsed]:[parsed];
+      while(pending.length){
+        const item=pending.shift();
+        if(!item||typeof item!=='object')continue;
+        if(Array.isArray(item['@graph']))pending.push(...item['@graph']);
+        if([item['@type']].flat().includes('JobPosting')&&key(item.title)===key(title))items.push(item);
+      }
+    }catch{}
+  }
+  const structured=items.length===1?items[0]:null;
+  const about=headings.find(node=>Boolean(postingHeading.compareDocumentPosition(node)&Node.DOCUMENT_POSITION_FOLLOWING)&&/^(?:about (?:the|this) job|über (?:die|diesen) (?:stelle|job)|stellenbeschreibung|job description)$/i.test(headingText(node)));
+  const descriptionSelector='[itemprop="description"],[data-testid*="job-description"],[id*="job-description"],[class*="job-description"]';
+  const description=[...document.querySelectorAll(descriptionSelector)].find(node=>visible(node)&&!node.closest('aside,nav,footer')&&Boolean(postingHeading.compareDocumentPosition(node)&Node.DOCUMENT_POSITION_FOLLOWING));
+  const aboutBlock=about?.closest('section,article')||about?.parentElement;
+  const aboutText=aboutBlock&&!aboutBlock.contains(postingHeading)?aboutBlock.innerText:about?.nextElementSibling?.innerText;
+  const text=clean(description?.innerText||aboutText||
+    (structured?.description?new DOMParser().parseFromString(String(structured.description),'text/html').body.textContent:'')).slice(0,50000);
+  const companySelectors='[itemprop="hiringOrganization"],[data-testid*="company-name"],[class*="company-name"],a[href^="/pages/"],a[href*="://www.xing.com/pages/"]';
+  let around=postingHeading.parentElement,company='',city='';
+  for(let i=0;i<4&&around&&around!==document.body;i++,around=around.parentElement){
+    if(about&&around.contains(about))break;
+    company||=clean([...around.querySelectorAll(companySelectors)].find(node=>visible(node)&&Boolean(postingHeading.compareDocumentPosition(node)&Node.DOCUMENT_POSITION_FOLLOWING))?.innerText);
+    city||=clean([...around.querySelectorAll('[itemprop="jobLocation"],[data-testid*="job-location"]')].find(visible)?.innerText);
+  }
+  const schemaLocation=[structured?.jobLocation].flat().map(x=>clean(x?.address?.addressLocality)).filter(Boolean).join(' / ');
+  if(!company&&/^(?:www\.)?xing\.com$/i.test(location.hostname)){
+    const fullTitle=clean(document.querySelector('meta[property="og:title"]')?.content||document.title);
+    if(key(fullTitle).startsWith(key(title)))company=fullTitle.slice(title.length).match(/^\s+(?:bei|at)\s+([^|]+?)(?:\s*\|.*)?$/i)?.[1]?.trim()||'';
+  }
+  return {url:location.href,title,company:clean(structured?.hiringOrganization?.name||company).slice(0,180),location:(schemaLocation||city).slice(0,180),text};
+}
+
 export function createWebsiteApplyAgent({ workspace, coverLetters, profile, onEvent=()=>{}, onBusyChange=async()=>{}, chromeClient=null }) {
   const sessions=new Map(), chrome=chromeClient||createChromeHelperClient(); let busyCount=0;
   const { uploadUid }=chromeDevtoolsInternals();
@@ -430,8 +479,16 @@ export function createWebsiteApplyAgent({ workspace, coverLetters, profile, onEv
     }
     return publicSession(session);
   }
-  async function posting(jobId) {
+  async function posting(jobId,{currentAdvert=false}={}) {
     return busy(async()=>{ const session=sessions.get(jobId); if(!session||!await pageExists(session.pageId)) throw new Error('The Google Chrome application tab is no longer open');
+    if(currentAdvert){
+      const observed=await chrome.evaluate(session.pageId,`(${visibleBrowserAdvert.toString()})()`);
+      if(!observed?.text||normalizeTabUrl(observed.url)!==normalizeTabUrl(session.originUrl))
+        throw new Error('Open the original vacancy with its full job description in this Chrome tab and try again. No application was submitted.');
+      const advert={...observed,source:'exact vacancy rendered in the current Chrome tab',retrievedAt:new Date().toISOString()};
+      session.postingSnapshot=advert;
+      return advert;
+    }
     const frames=await chrome.evaluateFrames(session.pageId,`async()=>{window.scrollTo(0,document.body?.scrollHeight||0);await new Promise(resolve=>setTimeout(resolve,500));const raw=document.documentElement?.innerHTML||'';const emails=[...new Set(raw.match(/[A-Z0-9._%+-]+@[A-Z0-9.-]+\\.[A-Z]{2,}/gi)||[])].join(' ');return{text:(document.body?.innerText||'').replace(/\\s+/g,' ').trim().slice(0,60000),emails,url:location.href,title:document.title}}`);
     const results=frames.map(frame=>frame?.result).filter(result=>result?.text).sort((a,b)=>b.text.length-a.text.length);
     if(!results.length) throw new Error('The rendered job page did not expose readable text');
@@ -446,6 +503,11 @@ export function createWebsiteApplyAgent({ workspace, coverLetters, profile, onEv
     return busy(async()=>{
       const session=sessions.get(jobId);
       if(!session||!await pageExists(session.pageId))throw new Error('The Google Chrome application tab is no longer open');
+      if(session.postingSnapshot?.source==='exact vacancy rendered in the current Chrome tab'){
+        const url=await chrome.evaluate(session.pageId,'()=>location.href');
+        if(!normalizeTabUrl(url)||![...session.visitedUrls].some(item=>normalizeTabUrl(item)===normalizeTabUrl(url)))
+          throw new Error('The Chrome tab moved to an unrelated page while documents were being reviewed. No fields or files were changed on that page.');
+      }
       const form=profile.applicationForm||{}, identity=profile.identity||{};
       const values={firstName:form.firstName,lastName:form.lastName,email:identity.email,phone:form.phoneInternational||identity.phone};
       const origin=new URL(session.originUrl).origin;

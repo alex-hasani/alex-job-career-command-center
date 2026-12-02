@@ -4,9 +4,9 @@ import { existsSync, mkdirSync } from 'node:fs';
 import { spawn } from 'node:child_process';
 import { fileURLToPath } from 'node:url';
 import { basename, dirname, join, extname, resolve } from 'node:path';
-import { randomUUID } from 'node:crypto';
+import { createHash, randomUUID } from 'node:crypto';
 import { openJobDatabase } from './job-database.mjs';
-import { createCoverLetterService } from './cover-letter-generator.mjs';
+import { createCoverLetterService, isCompleteJobDescription } from './cover-letter-generator.mjs';
 import { createFastApplyService } from './fast-apply-service.mjs';
 import { createWebsiteApplyAgent } from './website-apply-agent.mjs';
 import { createChromeHelperClient } from './chrome-helper-client.mjs';
@@ -1346,8 +1346,18 @@ async function retryCurrentBrowserPage(input,{agent=websiteApply,account=null}={
   function resolveJob(){
     const requestedJobId=String(input.jobId||'').trim();
     const bound=requestedJobId?jobDb.getJob(requestedJobId):null;
-    return bound&&sameWebPage(bound.url,url)?bound:{
-      id:`adhoc-${randomUUID()}`,
+    if(bound&&sameWebPage(bound.url,url)){
+      if(TERMINAL_APPLICATION_STATUSES.has(bound.applicationStatus))
+        throw new Error('This saved application is already closed or recorded as submitted');
+      return {...bound,url};
+    }
+    const keyUrl=new URL(url);
+    keyUrl.hash='';
+    for(const name of [...keyUrl.searchParams.keys()]){
+      if(/^(?:utm_.+|gclid|fbclid)$/i.test(name))keyUrl.searchParams.delete(name);
+    }
+    return {
+      id:`adhoc-${createHash('sha256').update(keyUrl.href).digest('hex').slice(0,32)}`,
       title:String(input.title||'Ad-hoc website application').trim(),
       company:String(input.company||new URL(url).hostname).trim(),
       location:'',url,applicationStatus:'Preparing'
@@ -1356,19 +1366,32 @@ async function retryCurrentBrowserPage(input,{agent=websiteApply,account=null}={
 
   async function prepareSelectedBrowserJob(job,capturedPosting){
     try {
-      const posting=capturedPosting||await agent.posting(job.id);
-      await agent.prepareVisibleForm(job.id);
-      const preparedJob={...job,title:job.title||posting.title||'Ad-hoc website application',description:posting.text,jdSnapshot:posting.text,jdFetched:true,jdSource:posting.source,jdRetrievedAt:posting.retrievedAt,lastVerifiedAt:posting.retrievedAt};
       if(account&&!account.usesCanonicalApplicationEvidence){
         if(!account.resume||account.resume.mime_type!=='application/pdf') throw new Error('This account needs a PDF resume before the personalised helper can upload files');
-        await agent.attachFiles(job.id,preparedJob,{cv:account.resume.stored_path},language);
+        await agent.prepareVisibleForm(job.id);
+        await agent.attachFiles(job.id,job,{cv:account.resume.stored_path},language);
         return;
       }
-      let applicationPackage=await coverLetters.readPackage(preparedJob);
+      const unsaved=job.id.startsWith('adhoc-');
+      let preparedJob=job;
+      let applicationPackage=unsaved?null:await coverLetters.readPackage(job);
       if(!applicationPackage?.quality?.applicationReady) {
-        applicationPackage=await coverLetters.prepare(preparedJob,'',{scope:'full',posting:{...posting,source:'exact posting rendered in local browser'}});
-        if(!String(job.id).startsWith('adhoc-')) jobDb.upsertApplicationPackage(job.id,applicationPackage);
+        const validAdvert=observed=>observed&&sameWebPage(observed.url,job.url)&&observed.title&&observed.company&&isCompleteJobDescription(observed.text);
+        const observed=validAdvert(capturedPosting)?capturedPosting:await agent.posting(job.id,{currentAdvert:true});
+        if(!validAdvert(observed))
+          throw new Error('This tab did not expose a complete vacancy with a verifiable role and employer. Open the original advert in Chrome and retry.');
+        const posting={...observed,complete:true};
+        preparedJob={...job,...(unsaved?{title:observed.title,company:observed.company,location:observed.location||'Location not stated'}:{}),
+          description:posting.text,jdSnapshot:posting.text,jdFetched:true,jdSource:posting.source,jdRetrievedAt:posting.retrievedAt,lastVerifiedAt:posting.retrievedAt};
+        applicationPackage=await coverLetters.readPackage(preparedJob);
+        if(!applicationPackage?.quality?.applicationReady){
+          applicationPackage=await coverLetters.prepare(preparedJob,'',{scope:'full',posting});
+          if(!applicationPackage?.quality?.applicationReady)
+            throw new Error('Independent review did not clear these documents. No files were attached.');
+          if(!unsaved)jobDb.upsertApplicationPackage(job.id,applicationPackage);
+        }
       }
+      await agent.prepareVisibleForm(job.id);
       await agent.attach(job.id,preparedJob,applicationPackage,language);
     } catch(error) {
       agent.fail(job.id,error);

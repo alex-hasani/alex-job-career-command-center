@@ -3,6 +3,43 @@ import { existsSync } from 'node:fs';
 import test from 'node:test';
 import { chromium } from 'playwright';
 import { createWebsiteApplyAgent } from './website-apply-agent.mjs';
+import { isCompleteJobDescription } from './cover-letter-generator.mjs';
+
+const systemChrome='C:\\Program Files\\Google\\Chrome\\Application\\chrome.exe';
+const executablePath=process.env.ALEX_JOB_TEST_CHROMIUM||
+  (existsSync(chromium.executablePath())?chromium.executablePath():systemChrome);
+
+test('Chrome reads the exact current vacancy, not suggested jobs or a different page opened during review',
+  {skip:!existsSync(executablePath),timeout:30000},async t=>{
+    const browser=await chromium.launch({executablePath,headless:true});
+    t.after(()=>browser.close());
+    const page=await browser.newPage();
+    const url='https://www.xing.com/jobs/fixture-systems-engineer-12345?ijt=fixture';
+    const next='https://www.xing.com/jobs/other-systems-engineer-67890';
+    await page.route('https://www.xing.com/jobs/**',route=>route.fulfill({contentType:'text/html',body:`
+      <title>Fixture Systems Engineer (m/w/d) bei Fixture GmbH | XING</title>
+      <main>
+        <aside><h2>Similar jobs</h2><h2>Unrelated Company Systems Engineer</h2><a href="/pages/wrong-employer">Wrong Employer</a></aside>
+        <header><h2>Fixture Systems Engineer (m/w/d)</h2><a href="/pages/fixture">Fixture GmbH</a><p itemprop="jobLocation">Stuttgart</p></header>
+        <section><h2>About this job</h2>
+        <p>As part of our infrastructure team you will keep business-critical services running and improve how our systems are maintained.</p>
+        <h3>Aufgaben</h3><p>${'Sie betreuen die Server und den sicheren Betrieb der Infrastruktur. Sie koordinieren die Fehleranalyse mit den Fachabteilungen und dokumentieren die Umsetzung. '.repeat(5)}</p>
+        <h3>Profil</h3><p>${'Sie bringen Erfahrung in der Systemadministration, der Virtualisierung und im technischen Support mit. Kenntnisse in der Netzwerktechnik und im Betrieb von Windows-Servern sind erwünscht. '.repeat(4)}</p>
+        </section><button type="submit">Jetzt bewerben</button>
+      </main>`}));
+    await page.goto(url);
+    const chrome={start:async()=>{},pages:async()=>[{id:123,url:page.url()}],
+      evaluate:(_,code)=>page.evaluate(typeof code==='string'?code:`(${code.toString()})()`),
+      tool:async action=>assert.fail(`Unexpected browser action: ${action}`)};
+    const agent=createWebsiteApplyAgent({chromeClient:chrome,profile:{}});
+    await agent.startOnPage({id:'current',url},123);
+    const result=await agent.posting('current',{currentAdvert:true});
+    assert.deepEqual([result.title,result.company,result.location],['Fixture Systems Engineer (m/w/d)','Fixture GmbH','Stuttgart']);
+    assert.ok(isCompleteJobDescription(result.text));
+    assert.doesNotMatch(result.text,/Unrelated Company|Wrong Employer|Jetzt bewerben/);
+    await page.goto(next);
+    await assert.rejects(agent.prepareVisibleForm('current'),/tab moved to an unrelated page/);
+  });
 
 test('IT browser retry acknowledges before Chrome responds, deduplicates clicks and checks the exact tab before preparing',async()=>{
   const url='https://careers.example.test/jobs/fixture';
@@ -41,10 +78,6 @@ test('IT browser retry acknowledges before Chrome responds, deduplicates clicks 
   assert.match(agent.status('fixture').message,/tab changed/);
   assert.equal(preparations,1);
 });
-
-const systemChrome='C:\\Program Files\\Google\\Chrome\\Application\\chrome.exe';
-const executablePath=process.env.ALEX_JOB_TEST_CHROMIUM||
-  (existsSync(chromium.executablePath())?chromium.executablePath():systemChrome);
 
 test('IT retry restarts failed preparation once and retains the original vacancy after a form transition',async()=>{
   const url='https://careers.example.test/jobs/fixture', form='https://careers.example.test/jobs/fixture/apply';
