@@ -4,12 +4,16 @@ function textResult(text,structuredContent) {
   return {content:[{type:'text',text}],structuredContent};
 }
 
-export function createChromeHelperClient(channel='default') {
-  const send=(type,payload={},timeout=60000)=>sendChromeHelperCommand(type,payload,timeout,channel);
+export function createChromeHelperClient(channel='default',transport=sendChromeHelperCommand) {
+  const send=(type,payload={},timeout=60000)=>transport(type,payload,timeout,channel);
   async function start() {
     const result=await send('ping',{},12000);
     if(!result?.ok) throw new Error('The Alex Job Chrome helper did not answer');
     return true;
+  }
+  async function currentPage(pageId) {
+    try { return await evaluate(pageId,'()=>({url:location.href})',{timeout:5000}); }
+    catch(error){if(/No tab with id|Invalid tab ID/i.test(error.message))return null;throw error;}
   }
   async function pages() {
     const result=await send('tabs',{},10000);
@@ -62,5 +66,5 @@ export function createChromeHelperClient(channel='default') {
     throw new Error('Unsupported Chrome helper action: '+name);
   }
   async function close() {}
-  return {start,pages,newPage,evaluate,evaluateFrames,tool,close,get connected(){return true;}};
+  return {start,pages,newPage,evaluate,evaluateFrames,currentPage,tool,close,get connected(){return true;}};
 }

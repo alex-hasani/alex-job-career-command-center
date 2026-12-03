@@ -1386,7 +1386,7 @@ async function retryCurrentBrowserPage(input,{agent=websiteApply,account=null}={
         applicationPackage=await coverLetters.readPackage(preparedJob);
         if(!applicationPackage?.quality?.applicationReady){
           agent.showDocumentReview(job.id);
-          applicationPackage=await coverLetters.prepare(preparedJob,'',{scope:'full',posting});
+          applicationPackage=await coverLetters.prepare(preparedJob,'',{scope:'full',posting,reviewCheckpoint:agent.reviewCheckpoint(job.id)});
           if(!applicationPackage?.quality?.applicationReady)
             throw new Error('Independent review did not clear these documents. No files were attached.');
           if(!unsaved)jobDb.upsertApplicationPackage(job.id,applicationPackage);
@@ -1396,8 +1396,8 @@ async function retryCurrentBrowserPage(input,{agent=websiteApply,account=null}={
       await agent.prepareVisibleForm(job.id);
       await agent.attach(job.id,preparedJob,applicationPackage,language);
     } catch(error) {
-      const needsRevision=error.code==='APPLICATION_REVIEW_REQUIRED'&&error.message.startsWith('The independent Codex review requested changes.');
-      agent.fail(job.id,needsRevision?new Error('The advert was read, but the independent review rejected the draft. No files were attached and nothing was submitted. Reopening the tab will not address this.'):error);
+      const needsRevision=error.code==='APPLICATION_REVIEW_REQUIRED'&&Array.isArray(error.reviewFindings);
+      agent.fail(job.id,needsRevision?Object.assign(new Error('Document review blocked this draft. No files were attached and nothing was submitted. Retry to resume the review stage.'),{reviewFindings:error.reviewFindings}):error);
       logActivity({action:'website_apply.extension_retry',result:'error',jobId:job.id,detail:error.message});
     }
   }
@@ -1524,7 +1524,8 @@ const server = http.createServer(async (req, res) => {
         return res.end(JSON.stringify({ok:true,session}));
       }
       if(url.pathname==='/api/browser-helper/retry-status'&&req.method==='GET') {
-        const session=helper.agent.status(url.searchParams.get('id'));
+        const id=url.searchParams.get('id');
+        const session=helper.track!=='teaching'&&helper.account?helper.agent.privateReviewStatus(id):helper.agent.status(id);
         res.writeHead(200,{'content-type':'application/json','cache-control':'no-store'});
         return res.end(JSON.stringify({ok:true,session}));
       }

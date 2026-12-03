@@ -975,7 +975,7 @@ export function createCoverLetterService({ workspace, approvedEvidencePath, writ
     const versionNumber = Math.max(0,...priorVersions.map(version => Number(version.versionNumber) || 0)) + 1;
     const scope = ['cv','coverLetter','full'].includes(options.scope) ? options.scope : 'full';
     const next = createVersion(job, posting, versionNumber, scope);
-    const reviewed=await writingReviewer({job,posting,documents:next.documents,evidence:{profile:canonicalResumeProfile,approvedEvidence:await assertEvidenceReady()}});
+    const reviewed=await writingReviewer({job,posting,documents:next.documents,reviewCheckpoint:options.reviewCheckpoint,evidence:{profile:canonicalResumeProfile,approvedEvidence:await assertEvidenceReady()}});
     next.documents=reviewed.documents;
     next.audit.writingReview=reviewed.review;
     data = {

@@ -211,6 +211,26 @@ export function websiteApplyInternals() { return { FINAL, ADVANCE, START, LOGIN,
 
 // Serialized into the current tab. Keep it self-contained and use only visible
 // posting evidence, not the text of the whole page or surrounding job cards.
+function xingVacancyId(value){
+  try{
+    const url=new URL(value);
+    if(url.protocol==='https:'&&/^(?:www\.)?xing\.com$/i.test(url.hostname))
+      return url.pathname.match(/^\/jobs\/(?:custom-apply\/)?[^/]+-(\d+)\/?$/)?.[1]||'';
+  }catch{}
+  return '';
+}
+function openBoundXingApplication(expected){
+  const actual=new URL(location.href);actual.hash='';
+  if(actual.href!==expected||actual.pathname.startsWith('/jobs/custom-apply/'))return false;
+  const header=document.querySelector('[data-testid="job-details-header"]');
+  if(!header?.querySelector('[data-testid="job-details-title"]'))return false;
+  const controls=[...header.querySelectorAll('[class*="main-actions__ActionsContainer"] button')].filter(button=>
+    /^(?:easy apply|einfach bewerben)$/i.test((button.innerText||button.getAttribute('aria-label')||'').trim())&&
+    button.getClientRects().length&&!button.disabled&&button.getAttribute('aria-disabled')!=='true'&&
+    !button.form&&!button.closest('[class*="SimilarJobs"]'));
+  if(controls.length!==1)return false;
+  controls[0].click();return true;
+}
 function visibleBrowserAdvert(){
   const clean=value=>String(value||'').replace(/\s+/g,' ').trim();
   const key=value=>clean(value).toLowerCase();
@@ -317,6 +337,31 @@ export function createWebsiteApplyAgent({ workspace, coverLetters, profile, onEv
   }
   async function navigateToApplication(session) {
     if(session.navigationCount>=8) return false;
+    if(session.chromeVacancy&&xingVacancyId(session.originUrl)){
+      const current=(await selectedPage(session.pageId))?.url;
+      if(normalizeTabUrl(current)!==normalizeTabUrl(session.originUrl)||session.navigationCount>0)return false;
+      session.navigationCount++;
+      let opened;
+      try{
+        opened=await chrome.evaluate(session.pageId,`()=> (${openBoundXingApplication.toString()})(${JSON.stringify(normalizeTabUrl(current))})`);
+      }catch(error){if(!/Frame with ID \d+ was removed|frame was detached/i.test(error.message))throw error;}
+      if(opened===false){session.navigationCount--;return false;}
+      set(session,'opening_application','Checking that the selected XING application form opened. The button will not be clicked again.');
+      // The click can tear down the original document before the extension can
+      // return its result. Only retry observation, never replay the click.
+      for(let attempt=0;attempt<8;attempt++){
+        try{
+          const next=await chrome.evaluate(session.pageId,'()=>({url:location.href,ready:document.readyState!=="loading",form:!!document.querySelector("form input, form select, form textarea, [role=dialog] input")})',{timeout:1500});
+          if(next?.url&&xingVacancyId(next.url)!==xingVacancyId(session.originUrl))
+            throw new Error('XING opened an unrelated page. No fields or files were changed on that page.');
+          if(next?.ready&&(next.form||new URL(next.url).pathname.startsWith('/jobs/custom-apply/'))){
+            session.visitedUrls.add(next.url);return true;
+          }
+        }catch(error){if(!/Frame with ID \d+ was removed|frame was detached|did not complete evaluate in time/i.test(error.message))throw error;}
+        await new Promise(resolve=>setTimeout(resolve,200));
+      }
+      throw new Error('Chrome could not verify the XING form opening. Check for the application form in this tab before retrying.');
+    }
     await dismissCookieBanner(session.pageId);
     const before=new Set((await chrome.pages()).map(page=>page.id));
     try {
@@ -357,10 +402,13 @@ export function createWebsiteApplyAgent({ workspace, coverLetters, profile, onEv
   }
   async function drive(session) {
     if(!session||session.running||!session.files||['submitted','ready_for_final_confirmation','closed','failed'].includes(session.status)) return;
+    session.running=true;
     return busy(async()=>{
-      if(!await pageExists(session.pageId)) { clearInterval(session.timer); return set(session,'closed','The Google Chrome application tab was closed before submission.'); }
-      session.running=true;
       try {
+        const current=session.chromeVacancy?await selectedPage(session.pageId):null;
+        if(session.chromeVacancy?!current:!await pageExists(session.pageId)) { clearInterval(session.timer); return set(session,'closed','The Google Chrome application tab was closed before submission.'); }
+        const id=session.chromeVacancy&&xingVacancyId(session.originUrl);
+        if(id&&xingVacancyId(current.url)!==id)throw new Error('The active page is not the selected XING vacancy. No fields or files were changed on that page.');
         await dismissCookieBanner(session.pageId);
         const state=await snapshot(session.pageId);
         if(state.url) session.visitedUrls.add(state.url);
@@ -378,7 +426,7 @@ export function createWebsiteApplyAgent({ workspace, coverLetters, profile, onEv
     });
   }
   async function activateFiles(jobId,job,files,language='de',applicationVersion='user-source',reviewedNotes=null) {
-    return busy(async()=>{ const session=sessions.get(jobId); if(!session||!await pageExists(session.pageId)) throw new Error('The Google Chrome application tab is no longer open');
+    return busy(async()=>{ const session=sessions.get(jobId); if(!session||(session.chromeVacancy?!await selectedPage(session.pageId):!await pageExists(session.pageId))) throw new Error('The Google Chrome application tab is no longer open');
     const lang=['de','en'].includes(language)?language:'de';
     const form=profile.applicationForm||{}, applicantName=`${form.firstName||'Candidate'} ${form.lastName||''}`.trim(), startDate=firstDayOfNextMonth();
     const notes=reviewedNotes===null?applicationNote(job,lang,applicantName,form.startAvailability?.[lang]||''):reviewedNotes;
@@ -415,6 +463,16 @@ export function createWebsiteApplyAgent({ workspace, coverLetters, profile, onEv
     set(session,'scanning_advert','Scanning this Chrome tab for the job description and application controls…'); return publicSession(session); });
   }
   const normalizeTabUrl=value=>{try{const url=new URL(value);url.hash='';return url.href;}catch{return '';}};
+  async function selectedPage(pageId){return chrome.currentPage?chrome.currentPage(pageId):(await chrome.pages()).find(item=>item.id===pageId);}
+  async function verifySelectedPage(session){
+    try{return await selectedPage(session.pageId);}
+    catch(error){
+      if(!/Chrome helper did not complete (?:evaluate|tabs) in time|Chrome helper is not connected/i.test(error.message))throw error;
+      set(session,'retrying','Chrome did not answer the tab check. Checking the same tab once more; nothing has been sent.');
+      await new Promise(resolve=>setTimeout(resolve,300));
+      return selectedPage(session.pageId);
+    }
+  }
   function queueOnPage(pageId,{expectedUrl,resolveJob,prepare}) {
     let session=[...sessions.values()].find(item=>item.pageId===pageId);
     if(['checking_submission','submitted_unverified','submission_unknown','submitted','ready_for_final_confirmation'].includes(session?.status))
@@ -429,6 +487,11 @@ export function createWebsiteApplyAgent({ workspace, coverLetters, profile, onEv
       if(previous&&(previous.queued||previous.running||!['closed','failed'].includes(previous.status)))
         throw new Error('This vacancy already has an active Chrome attempt. Return to its original tab.');
       session=createSession(job,pageId,'Checking the selected Chrome tab. You can close this popup while Alex Job works.');
+      session.chromeVacancy=true;
+      if(previous&&normalizeTabUrl(previous.originUrl)===normalizeTabUrl(job.url)){
+        session.postingSnapshot=previous.postingSnapshot;
+        session.reviewCheckpoint=previous.reviewCheckpoint;
+      }
     }else{
       clearInterval(session.timer);
       set(session,'retrying','Checking the original application tab before retrying.');
@@ -437,7 +500,7 @@ export function createWebsiteApplyAgent({ workspace, coverLetters, profile, onEv
     const queued=session;
     setImmediate(async()=>{
       try{
-        const page=(await chrome.pages()).find(item=>item.id===pageId);
+        const page=await verifySelectedPage(queued);
         if(sessions.get(queued.jobId)!==queued||queued.status==='closed')return;
         if(!page)throw new Error('The selected Google Chrome tab is no longer open.');
         const actual=normalizeTabUrl(page.url);
@@ -445,7 +508,7 @@ export function createWebsiteApplyAgent({ workspace, coverLetters, profile, onEv
           throw new Error('The selected Chrome tab changed. Open the correct posting before retrying.');
         if(fresh){
           set(queued,'scanning_advert','Step 1 of 3: Reading the vacancy in the verified Chrome tab.');
-          await prepare(queued.retryJob);
+          await prepare(queued.retryJob,queued.postingSnapshot);
         }else await retryPage(pageId,{restartPreparation:prepare,verifiedPage:page});
       }catch(error){if(sessions.get(queued.jobId)===queued&&queued.status!=='closed')fail(queued.jobId,error);}
       finally{queued.queued=false;}
@@ -480,7 +543,7 @@ export function createWebsiteApplyAgent({ workspace, coverLetters, profile, onEv
     return publicSession(session);
   }
   async function posting(jobId,{currentAdvert=false}={}) {
-    return busy(async()=>{ const session=sessions.get(jobId); if(!session||!await pageExists(session.pageId)) throw new Error('The Google Chrome application tab is no longer open');
+    return busy(async()=>{ const session=sessions.get(jobId); if(!session||(!currentAdvert&&!await pageExists(session.pageId))) throw new Error('The Google Chrome application tab is no longer open');
     if(currentAdvert){
       // The helper evaluates the source and invokes the resulting function.
       // Passing an already-invoked expression makes it try to call the result.
@@ -504,7 +567,7 @@ export function createWebsiteApplyAgent({ workspace, coverLetters, profile, onEv
   async function prepareVisibleForm(jobId) {
     return busy(async()=>{
       const session=sessions.get(jobId);
-      if(!session||!await pageExists(session.pageId))throw new Error('The Google Chrome application tab is no longer open');
+      if(!session||(session.chromeVacancy?!await selectedPage(session.pageId):!await pageExists(session.pageId)))throw new Error('The Google Chrome application tab is no longer open');
       if(session.postingSnapshot?.source==='exact vacancy rendered in the current Chrome tab'){
         const url=await chrome.evaluate(session.pageId,'()=>location.href');
         if(!normalizeTabUrl(url)||![...session.visitedUrls].some(item=>normalizeTabUrl(item)===normalizeTabUrl(url)))
@@ -528,7 +591,7 @@ export function createWebsiteApplyAgent({ workspace, coverLetters, profile, onEv
       };
       if(await prefill())return true;
       const opened=await navigateToApplication(session);
-      if(opened)await prefill();
+      if(opened&&!(session.chromeVacancy&&xingVacancyId(session.originUrl)))await prefill();
       return opened;
     });
   }
@@ -538,10 +601,20 @@ export function createWebsiteApplyAgent({ workspace, coverLetters, profile, onEv
       ?set(session,'preparing_form','Step 3 of 3: Preparing the form with approved documents. Final submission still requires your confirmation.')
       :set(session,'preparing_files','Step 2 of 3: Preparing and independently reviewing documents. This can take a few minutes; no files have been attached.');
   }
+  function reviewCheckpoint(jobId){
+    const session=sessions.get(jobId);
+    if(session) return session.reviewCheckpoint??={};
+  }
+  function privateReviewStatus(jobId){
+    const result=publicSession(sessions.get(jobId)),findings=sessions.get(jobId)?.reviewFindings;
+    return result&&findings?.length&&result.status==='failed'
+      ?{...result,message:`${result.message}\n\nReview findings: ${findings.join(' • ')}`}:result;
+  }
   function fail(jobId,error) {
     const session=sessions.get(jobId);
     if(session) {
       clearInterval(session.timer);
+      session.reviewFindings=Array.isArray(error.reviewFindings)?error.reviewFindings.slice(0,8).map(item=>String(item).replace(/[\x00-\x1f\x7f]+/g,' ').slice(0,350)):[];
       const preview=session.previewContactCount&&!session.files?' Contact fields were filled. No files were attached; nothing was submitted.':'';
       return set(session,'failed',`Website application preparation failed: ${error.message}${preview}`);
     }
@@ -557,5 +630,5 @@ export function createWebsiteApplyAgent({ workspace, coverLetters, profile, onEv
     // normal Chrome Default profile.
     await chrome.close();
   }
-  return { start,startOnPage,queueOnPage,retryPage,attach,attachFiles:(jobId,job,files,language='de')=>activateFiles(jobId,job,files,language),posting,prepareVisibleForm,showDocumentReview,fail,confirmSubmit,close,status:jobId=>publicSession(sessions.get(jobId)),drive:jobId=>drive(sessions.get(jobId)) };
+  return { start,startOnPage,queueOnPage,retryPage,attach,attachFiles:(jobId,job,files,language='de')=>activateFiles(jobId,job,files,language),posting,prepareVisibleForm,showDocumentReview,reviewCheckpoint,privateReviewStatus,fail,confirmSubmit,close,status:jobId=>publicSession(sessions.get(jobId)),drive:jobId=>drive(sessions.get(jobId)) };
 }
