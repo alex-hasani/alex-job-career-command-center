@@ -21,6 +21,21 @@ test('infrastructure projects retain verified relocation, incident and recovery 
   assert.match(buildCoverLetter(job,advert,'de').body,/den Helpdesk bei Störungen und technischen Rückfragen unterstützen/);
 });
 
+test('agency helpdesk drafting uses fictional support evidence and no personal mobility assumptions',()=>{
+  const advert={text:'Wir suchen für unseren Mandanten. Active Directory, Netzwerkinfrastruktur, VPN und IT Helpdesk. Bereitschaft zu Reisen erwünscht.'};
+  for(const language of ['de','en']){
+    const cv=buildResume(job,advert,language);
+    assert.match(cv.body,/Senior [^\n]+Active Directory[^\n]+VMware/);
+    assert.equal(cv.requiredRoleLines.length,3);
+    const letter=buildCoverLetter(job,advert,language);
+    assert.match(letter.paragraphs[0],language==='de'?/bei Ihrem Kunden/:/with your client/);
+    assert.ok(letter.subject.endsWith(job.title));
+    const remarks=buildApplicationRemarks(job,advert,language);
+    assert.match(remarks.body,language==='de'?/lokalen Profil bestätigt/:/confirmed in the local profile/);
+    assert.doesNotMatch(remarks.body,/\d+\s*%/);
+  }
+});
+
 test('generated application files use the central Documents archive', () => {
   assert.equal(
     applicationDocumentsRoot('C:/Career'),

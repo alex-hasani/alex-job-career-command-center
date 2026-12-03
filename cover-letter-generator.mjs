@@ -530,6 +530,11 @@ function infrastructureProjectEvidence(text='') {
     && /(?:rechenzentr(?:um|en)|datacent(?:re|er)|data cent(?:re|er))/i.test(text);
 }
 
+function infrastructureHelpdesk(text='') {
+  return /\b(?:helpdesk|service desk)\b/i.test(text) && /\bactive directory\b/i.test(text)
+    && /netzwerkinfrastruktur|network infrastructure|\b(?:vlan|vpn)\b/i.test(text);
+}
+
 export function buildCoverLetter(job, posting, languagePreference) {
   const preference = String(languagePreference || '').toLowerCase();
   if (!['de','en'].includes(preference)) throw new Error('Choose German or English before generating the cover letter');
@@ -541,7 +546,17 @@ export function buildCoverLetter(job, posting, languagePreference) {
   const company = job.company || (language === 'de' ? 'Ihrem Unternehmen' : 'your organisation');
   const title = job.title || (language === 'de' ? 'die ausgeschriebene Position' : 'the advertised position');
   const requirementPhrase = requirements.slice(0,3).join(language === 'de' ? ', ' : ', ');
-  const paragraphs = language === 'de' ? [
+  const supportRole = infrastructureHelpdesk(posting.text);
+  const agency = /(?:für (?:unseren|unserem) (?:mandanten|kunden)|on behalf of (?:our|a) client|our client is (?:looking|seeking))/i.test(posting.text);
+  const paragraphs = supportRole ? (language === 'de' ? [
+    agency ? 'Die Stelle bei Ihrem Kunden interessiert mich, weil sie Infrastruktur-Betrieb und Anwender-Support verbindet.' : 'Die Stelle interessiert mich, weil sie Infrastruktur-Betrieb und Anwender-Support verbindet.',
+    evidenceCatalogue.find(item=>item.id==='ev.support.m365').de,
+    'Diese Erfahrung möchte ich nutzen, um Anwendern bei Anmeldeproblemen und der Einrichtung ihrer Geräte zu helfen. Ich freue mich auf ein Gespräch.'
+  ] : [
+    agency ? 'I am interested in the role with your client because it combines infrastructure operations and user support.' : 'I am interested in this role because it combines infrastructure operations and user support.',
+    evidenceCatalogue.find(item=>item.id==='ev.support.m365').en,
+    'I would bring this experience to the helpdesk when users have trouble signing in or setting up their devices. I would be happy to discuss the role.'
+  ]) : language === 'de' ? [
     `Die Position ${title} bei ${company} interessiert mich, weil sie ${requirementPhrase} mit zuverlässigem, serviceorientiertem Infrastruktur-Betrieb verbindet. Meine mehrjährige Erfahrung in Systemadministration und IT-Infrastruktur bietet dafür eine relevante praktische Grundlage, ohne die Besonderheiten Ihrer konkreten Umgebung vorwegzunehmen.`,
     evidence[0].de,
     `${evidence[1]?.de || evidence[0].de} Daraus ergeben sich nachvollziehbare Berührungspunkte mit ${requirements.slice(0,3).join(', ')} sowie mit Incident-, Change- und Freigabeprozessen.`,
@@ -558,7 +573,7 @@ export function buildCoverLetter(job, posting, languagePreference) {
   const date = language === 'de' ? formatGermanDate() : formatEnglishDate();
   const signer = canonicalResumeProfile.identity.name;
   const body = [greeting, ...paragraphs, closing, signer].join('\n\n');
-  return { language, languagePreference:preference, headline, headerLines, subject, date, greeting, paragraphs, closing, signer, body, evidenceIds:[...new Set(evidence.map(item => item.id))], requirements };
+  return { language, languagePreference:preference, headline, headerLines, subject, date, greeting, paragraphs, closing, signer, body, evidenceIds:supportRole?['ev.support.m365']:[...new Set(evidence.map(item => item.id))], requirements };
 }
 
 export function buildApplicationRemarks(job, posting, languagePreference) {
@@ -566,6 +581,12 @@ export function buildApplicationRemarks(job, posting, languagePreference) {
   const title = cleanText(job.title || (language === 'de' ? 'die ausgeschriebene Position' : 'the advertised position'));
   const company = cleanText(job.company || (language === 'de' ? 'Ihrem Unternehmen' : 'your organisation'));
   const requirements = salientRequirements(posting.text, language).slice(0, 2);
+  if(infrastructureHelpdesk(posting.text)&&/reise\p{L}*|\btravel\b/iu.test(posting.text)){
+    return {language,body:language==='de'
+      ? 'Angaben zu Führerschein und möglichem Reiseumfang müssen im lokalen Profil bestätigt werden.'
+      : 'Driving licence and travel availability must be confirmed in the local profile.',
+      manualEdited:false,evidenceIds:[]};
+  }
   const body = language === 'de'
     ? `Ergänzend zu meiner Bewerbung als ${title} bei ${company}: Besonders relevant sind meine praktischen Berührungspunkte mit ${requirements.join(' und ')}. Angaben zu Verfügbarkeit, Arbeitserlaubnis und Führerschein werden aus dem verifizierten lokalen Profil übernommen. Für Rückfragen oder ein persönliches Gespräch stehe ich gern zur Verfügung.`
     : `Additional note regarding my application for ${title} at ${company}: My practical background is particularly relevant to ${requirements.join(' and ')}. Availability, work authorisation and driving-licence details are taken from the verified local profile. I would be pleased to answer any questions in an interview.`;
@@ -648,17 +669,22 @@ export function buildResume(job, posting, language='de') {
   const definition = clusterDefinitions[cluster];
   const tokens = jdTokens(posting.text);
   const skills = definition.order.map(id => profile.skills.find(group => group.id === id)).filter(Boolean);
-  const roleLimits = { 'current-infrastructure':4, 'global-operations':3, 'regional-operations':2, 'cloud-lead':cluster === 'azure' || cluster === 'lead' ? 4 : 2, 'platform-operations':1, 'm365-support':1 };
+  const supportRole=infrastructureHelpdesk(posting.text);
+  const roleLimits = { 'current-infrastructure':4, 'global-operations':3, 'regional-operations':2, 'cloud-lead':supportRole || cluster === 'azure' || cluster === 'lead' ? 4 : 2, 'platform-operations':1, 'm365-support':1 };
   const projects=infrastructureProjectEvidence(posting.text);
   const selectedRoles = profile.roles.map(role => {
     const proof=projects&&role.bullets.find(bullet=>
       (bullet.tags.includes('datacenter')&&bullet.tags.some(tag=>tag==='project'||tag==='incident'))||
       (/backup|restore|datensicherung|wiederherstellung/i.test(posting.text)&&bullet.tags.includes('vmware')&&bullet.tags.includes('recovery')));
+    const supportProof=supportRole ? role.bullets.filter(bullet=>role.id==='cloud-lead'
+      ? bullet.tags.includes('entra')||bullet.tags.includes('vpn')
+      : role.id==='m365-support'&&bullet.tags.includes('identity')&&!bullet.tags.includes('exchange')) : [];
+    const protectedProof=[proof,...supportProof].filter(Boolean);
     const limit=roleLimits[role.id]||2;
-    return {...role,proof,selectedBullets:proof?[proof,...topBullets({...role,bullets:role.bullets.filter(item=>item!==proof)},tokens,cluster,limit-1)]:topBullets(role,tokens,cluster,limit)};
+    return {...role,protectedProof,selectedBullets:[...protectedProof,...topBullets({...role,bullets:role.bullets.filter(item=>!protectedProof.includes(item))},tokens,cluster,limit-protectedProof.length)]};
   });
   const allSelected = selectedRoles.flatMap(role => role.selectedBullets.map(bullet => ({ role, bullet, score:bulletRelevance(bullet,tokens,cluster) })));
-  const qualificationBullets = allSelected.filter(({role,bullet})=>role.proof!==bullet).sort((a,b) => b.score - a.score).slice(0,3).map(item => item.bullet);
+  const qualificationBullets = allSelected.filter(({role,bullet})=>!role.protectedProof.includes(bullet)).sort((a,b) => b.score - a.score).slice(0,3).map(item => item.bullet);
   const keyQualifications = qualificationBullets.map(bullet => bullet[language]);
   const qualificationSet = new Set(qualificationBullets);
   const roles = selectedRoles.map(role => {
@@ -673,7 +699,9 @@ export function buildResume(job, posting, language='de') {
     ...documentHeaderLines(language,definition.headline[language]),
     profile.identity.workAuthorisation[language],
     '',
-    summaryFor(cluster, language),
+    supportRole ? (language==='de'
+      ? 'Senior Infrastructure Engineer mit Erfahrung in Active Directory, hybriden Azure-/VMware-Netzen und Microsoft-365-Anwender-Support.'
+      : 'Senior infrastructure engineer with experience in Active Directory, hybrid Azure and VMware networks, and Microsoft 365 user support.') : summaryFor(cluster, language),
     '', labels.qualifications,
     ...keyQualifications.map(value => `• ${value}`),
     '', labels.skills,
@@ -698,10 +726,10 @@ export function buildResume(job, posting, language='de') {
     headline:definition.headline[language],
     summary:summaryFor(cluster, language),
     keyQualifications,
-    requiredRoleLines:roles.filter(role=>role.proof).map(role=>({
+    requiredRoleLines:roles.flatMap(role=>role.protectedProof.map(proof=>({
       heading:`${role.officialTitle[language]} | ${role.employer} | ${role.location} | ${role.dates[language]}`,
-      line:`• ${role.proof[language]}`
-    })),
+      line:`• ${proof[language]}`
+    }))),
     skillGroups:skills,
     roles,
     labels,
