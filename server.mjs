@@ -1331,10 +1331,15 @@ function validatedApplicationUrl(value) {
   if(host==='localhost'||host==='127.0.0.1'||host==='::1'||/^10\.|^192\.168\.|^169\.254\.|^172\.(?:1[6-9]|2\d|3[01])\./.test(host)) throw new Error('The application link must be a public job website');
   return parsed.href;
 }
+function xingApplicationId(url){
+  return url.protocol==='https:'&&/^(?:www\.)?xing\.com$/i.test(url.hostname)
+    ?url.pathname.match(/^\/jobs\/(?:(?:custom|quick)-apply\/)?[^/]+-(\d+)\/?$/)?.[1]:null;
+}
 function sameWebPage(left,right) {
   try {
     const a=new URL(left),b=new URL(right);
     a.hash='';b.hash='';
+    if(xingApplicationId(a)&&xingApplicationId(a)===xingApplicationId(b))return true;
     return a.href.replace(/\/$/,'')===b.href.replace(/\/$/,'');
   } catch { return false; }
 }
@@ -1353,12 +1358,13 @@ async function retryCurrentBrowserPage(input,{agent=websiteApply,account=null}={
       return {...bound,url};
     }
     const keyUrl=new URL(url);
+    const xingId=xingApplicationId(keyUrl);
     keyUrl.hash='';
     for(const name of [...keyUrl.searchParams.keys()]){
       if(/^(?:utm_.+|gclid|fbclid)$/i.test(name))keyUrl.searchParams.delete(name);
     }
     return {
-      id:`adhoc-${createHash('sha256').update(unsolicitedFormEmployer(url)?`${keyUrl.origin}${keyUrl.pathname}?sid=0`:keyUrl.href).digest('hex').slice(0,32)}`,
+      id:`adhoc-${createHash('sha256').update(xingId?`xing:${xingId}`:unsolicitedFormEmployer(url)?`${keyUrl.origin}${keyUrl.pathname}?sid=0`:keyUrl.href).digest('hex').slice(0,32)}`,
       title:String(input.title||'Ad-hoc website application').trim(),
       company:String(input.company||new URL(url).hostname).trim(),
       location:'',url,applicationStatus:'Preparing'

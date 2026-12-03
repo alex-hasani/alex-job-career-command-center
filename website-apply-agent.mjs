@@ -216,13 +216,29 @@ function xingVacancyId(value){
   try{
     const url=new URL(value);
     if(url.protocol==='https:'&&/^(?:www\.)?xing\.com$/i.test(url.hostname))
-      return url.pathname.match(/^\/jobs\/(?:custom-apply\/)?[^/]+-(\d+)\/?$/)?.[1]||'';
+      return url.pathname.match(/^\/jobs\/(?:(?:custom|quick)-apply\/)?[^/]+-(\d+)\/?$/)?.[1]||'';
   }catch{}
   return '';
 }
+function isXingQuickApply(value){
+  return Boolean(xingVacancyId(value)&&new URL(value).pathname.startsWith('/jobs/quick-apply/'));
+}
+async function selectedXingFiles(expected){
+  if(!crypto.subtle)return false;
+  const files=[...document.querySelectorAll('input[type="file"]:not(:disabled)')].flatMap(input=>[...(input.files||[])]);
+  // A stored-CV label, an earlier upload, or a filename by itself proves no bytes.
+  if(files.length!==expected.length)return false;
+  for(const item of expected){
+    const matches=files.filter(file=>file.name===item.name&&file.size===item.size);
+    if(matches.length!==1)return false;
+    const bytes=await crypto.subtle.digest('SHA-256',await matches[0].arrayBuffer());
+    if(Array.from(new Uint8Array(bytes),n=>n.toString(16).padStart(2,'0')).join('')!==item.sha256)return false;
+  }
+  return true;
+}
 function openBoundXingApplication(expected){
   const actual=new URL(location.href);actual.hash='';
-  if(actual.href!==expected||actual.pathname.startsWith('/jobs/custom-apply/'))return false;
+  if(actual.href!==expected||/^\/jobs\/(?:custom|quick)-apply\//.test(actual.pathname))return false;
   const header=document.querySelector('[data-testid="job-details-header"]');
   if(!header?.querySelector('[data-testid="job-details-title"]'))return false;
   const controls=[...header.querySelectorAll('[class*="main-actions__ActionsContainer"] button')].filter(button=>
@@ -382,7 +398,8 @@ export function createWebsiteApplyAgent({ workspace, coverLetters, profile, onEv
           const next=await chrome.evaluate(session.pageId,'()=>({url:location.href,ready:document.readyState!=="loading",form:!!document.querySelector("form input, form select, form textarea, [role=dialog] input")})',{timeout:1500});
           if(next?.url&&xingVacancyId(next.url)!==xingVacancyId(session.originUrl))
             throw new Error('XING opened an unrelated page. No fields or files were changed on that page.');
-          if(next?.ready&&(next.form||new URL(next.url).pathname.startsWith('/jobs/custom-apply/'))){
+          if(next?.ready&&(next.form||/^\/jobs\/(?:custom|quick)-apply\//.test(new URL(next.url).pathname))){
+            if(isXingQuickApply(next.url))session.xingQuickApply=true;
             session.visitedUrls.add(next.url);return true;
           }
         }catch(error){if(!/Frame with ID \d+ was removed|frame was detached|did not complete evaluate in time/i.test(error.message))throw error;}
@@ -428,6 +445,13 @@ export function createWebsiteApplyAgent({ workspace, coverLetters, profile, onEv
     const marked=await chrome.evaluate(pageId,`()=>{const deepElements=${deepElements.toString()};const controls=deepElements('button,input[type="button"],input[type="submit"],a[role="button"],[role="button"]');const control=controls.find(el=>/\\b(?:next|continue|weiter|fortfahren|proceed|save and continue|speichern und weiter|suivant|continuer|volgende|doorgaan|siguiente|continuar|avanti|prosegui|dalej)\\b/i.test((el.innerText||el.textContent||el.value||el.getAttribute('aria-label')||el.getAttribute('title')||'').trim())&&!/\\b(?:submit|send application|submit application|application abschicken|bewerbung absenden|bewerbung einreichen|jetzt verbindlich bewerben|envoyer (?:la )?candidature|invia(?:re)? (?:la )?candidatura|enviar (?:la )?(?:solicitud|candidatura))\\b/i.test((el.innerText||el.textContent||el.value||'').trim())&&!el.disabled&&el.getAttribute('aria-disabled')!=='true'&&(el.offsetWidth||el.offsetHeight||el.getClientRects().length));if(!control)return false;deepElements('[aria-label="alex-advance-target"]').forEach(node=>node.removeAttribute('aria-label'));control.setAttribute('aria-label','alex-advance-target');return true}`); if(!marked)return false;
     const tree=await chrome.tool('take_snapshot',{pageId,verbose:true}),uid=uploadUid(tree,'alex-advance-target'); if(!uid)return false; await chrome.tool('click',{pageId,uid,includeSnapshot:false}); return true;
   }
+  const xingFileHold='XING has not verified the reviewed CV on this screen. Use “Edit your application” in XING to open the CV picker; do not click “Send application” with the saved CV.';
+  async function verifyXingQuickFiles(session){
+    if(!session.fileEvidence?.cv||!session.uploadedFileKinds.has('cv'))return false;
+    const expected=Object.entries(session.fileEvidence).filter(([kind])=>session.uploadedFileKinds.has(kind))
+      .map(([,file])=>({name:file.name,size:file.size,sha256:file.sha256}));
+    return await chrome.evaluate(session.pageId,`()=> (${selectedXingFiles.toString()})(${JSON.stringify(expected)})`)===true;
+  }
   async function drive(session) {
     if(!session||session.running||!session.files||['submitted','ready_for_final_confirmation','closed','failed'].includes(session.status)) return;
     session.running=true;
@@ -437,6 +461,7 @@ export function createWebsiteApplyAgent({ workspace, coverLetters, profile, onEv
         if(session.chromeVacancy?!current:!await pageExists(session.pageId)) { clearInterval(session.timer); return set(session,'closed','The Google Chrome application tab was closed before submission.'); }
         const id=session.chromeVacancy&&xingVacancyId(session.originUrl);
         if(id&&xingVacancyId(current.url)!==id)throw new Error('The active page is not the selected XING vacancy. No fields or files were changed on that page.');
+        if(id&&isXingQuickApply(current.url))session.xingQuickApply=true;
         const unsolicited=session.postingSnapshot?.source===UNSOLICITED_FORM;
         if(unsolicited){
           const form=await chrome.evaluate(session.pageId,visibleUnsolicitedForm.toString());
@@ -446,11 +471,15 @@ export function createWebsiteApplyAgent({ workspace, coverLetters, profile, onEv
         const state=await snapshot(session.pageId);
         if(state.url) session.visitedUrls.add(state.url);
         if(state.captcha) return set(session,'waiting_for_login','Complete the CAPTCHA in Google Chrome; the agent will continue automatically.');
+        if(session.xingQuickApply&&state.final&&state.formFields===0)return set(session,'needs_review',xingFileHold);
         if(state.formFields===0&&(state.password||(LOGIN.test(state.text)&&!/application|bewerbung/i.test(state.text)))) return set(session,'waiting_for_login','Complete sign-in in Google Chrome; the agent will continue automatically.');
         await verifyPreparedFileEvidence(session.files,session.fileEvidence);
         const fields=await fill(session.pageId,session.values,session.files,session.uploadedFileKinds,session.uploadedFilePaths), unknowns=await requiredUnknowns(session.pageId), refreshed=await snapshot(session.pageId);
         if(unknowns.length) return set(session,'needs_review',`Complete these unknown required fields in Google Chrome: ${unknowns.join(', ')}. The agent will continue afterward.`);
-        if(refreshed.final) return set(session,'ready_for_final_confirmation','All recognised fields and required PDF controls are ready. Review Google Chrome and confirm final submission in Alex Job.');
+        if(refreshed.final){
+          if(session.xingQuickApply&&!await verifyXingQuickFiles(session))return set(session,'needs_review',xingFileHold);
+          return set(session,'ready_for_final_confirmation','All recognised fields and required PDF controls are ready. Review Google Chrome and confirm final submission in Alex Job.');
+        }
         if(unsolicited)return set(session,'needs_review','Review the populated general application in Chrome. Alex Job will not click any application buttons on this form.');
         let moved=await advance(session.pageId);
         if(!moved&&fields.length===0) moved=await navigateToApplication(session);
@@ -557,7 +586,9 @@ export function createWebsiteApplyAgent({ workspace, coverLetters, profile, onEv
       const page=verifiedPage||(await chrome.pages()).find(item=>item.id===session.pageId);
       if(!page)throw new Error('The selected Google Chrome tab is no longer open');
       const actual=normalizeTabUrl(page.url);
-      if(!actual||![...session.visitedUrls].some(url=>normalizeTabUrl(url)===actual))
+      const trackedXingId=session.chromeVacancy&&xingVacancyId(session.originUrl);
+      if(!actual||(![...session.visitedUrls].some(url=>normalizeTabUrl(url)===actual)
+          &&!(trackedXingId&&session.packageIdentity&&xingVacancyId(actual)===trackedXingId)))
         throw new Error('This tab is no longer on the original application. Open the correct posting in a new tab before retrying.');
       if(session.running||(!session.packageIdentity&&!['failed','retrying'].includes(session.status)))return publicSession(session);
       if(!session.packageIdentity){
@@ -670,6 +701,13 @@ export function createWebsiteApplyAgent({ workspace, coverLetters, profile, onEv
   }
   async function confirmSubmit(jobId) {
     return busy(async()=>{ const session=sessions.get(jobId); if(!session||session.status!=='ready_for_final_confirmation') throw new Error('The browser agent is not waiting at final submission');
+    if(session.xingQuickApply){
+      const page=await selectedPage(session.pageId);
+      if(!page||xingVacancyId(page.url)!==xingVacancyId(session.originUrl)||!await verifyXingQuickFiles(session)){
+        set(session,'needs_review',xingFileHold);
+        throw new Error(xingFileHold);
+      }
+    }
     const marked=await chrome.evaluate(session.pageId,`()=>{const control=[...document.querySelectorAll('button,input[type="submit"],input[type="button"],[role="button"]')].find(el=>/\\b(?:submit|send application|submit application|application abschicken|bewerbung absenden|bewerbung einreichen|jetzt verbindlich bewerben|envoyer (?:la )?candidature|invia(?:re)? (?:la )?candidatura|enviar (?:la )?(?:solicitud|candidatura))\\b/i.test((el.innerText||el.textContent||el.value||el.getAttribute('aria-label')||'').trim())&&!el.disabled&&(el.offsetWidth||el.offsetHeight||el.getClientRects().length));if(!control)return false;control.setAttribute('aria-label','alex-final-submit-target');return true}`); if(!marked) throw new Error('The final submit control is no longer available. Review Google Chrome, then resume the agent.');
     const tree=await chrome.tool('take_snapshot',{pageId:session.pageId,verbose:true}),uid=uploadUid(tree,'alex-final-submit-target'); if(!uid) throw new Error('The final submit control could not be verified. Review Google Chrome, then resume the agent.'); await chrome.tool('click',{pageId:session.pageId,uid,includeSnapshot:false}); clearInterval(session.timer); set(session,'submitted','Final application submission was confirmed and sent from the website.'); return publicSession(session); });
   }

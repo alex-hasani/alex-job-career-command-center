@@ -561,11 +561,11 @@ export function buildCoverLetter(job, posting, languagePreference) {
   ]):supportRole ? (language === 'de' ? [
     agency ? 'Die Stelle bei Ihrem Kunden interessiert mich, weil sie Infrastruktur-Betrieb und Anwender-Support verbindet.' : 'Die Stelle interessiert mich, weil sie Infrastruktur-Betrieb und Anwender-Support verbindet.',
     evidenceCatalogue.find(item=>item.id==='ev.support.m365').de,
-    'Meine Erfahrung mit Windows Server und hybrider Identität mit Active Directory hilft mir, Störungen bei Benutzerkonten einzugrenzen. Ich möchte Anwendern bei Anmeldeproblemen und bei der Einrichtung ihrer Geräte helfen.'
+    'Meine Erfahrung mit Windows Server, Active Directory und VPN hilft mir, Störungen im Netzwerk und bei Benutzerkonten einzugrenzen. Im Helpdesk kann ich bei der Anmeldung und bei der Einrichtung von Geräten helfen.'
   ] : [
     agency ? 'I am interested in the role with your client because it combines infrastructure operations and user support.' : 'I am interested in this role because it combines infrastructure operations and user support.',
     evidenceCatalogue.find(item=>item.id==='ev.support.m365').en,
-    'My Windows Server operations and Active Directory experience would help me investigate account and access issues. I can investigate Microsoft 365 sign-in tickets and help users set up their devices.'
+    'My experience with Windows Server, Active Directory and VPNs would help me investigate network and account issues. I can investigate Microsoft 365 sign-in tickets and help users set up their devices.'
   ]) : language === 'de' ? [
     `Die Position ${title} bei ${company} interessiert mich, weil sie ${requirementPhrase} mit zuverlässigem, serviceorientiertem Infrastruktur-Betrieb verbindet. Meine mehrjährige Erfahrung in Systemadministration und IT-Infrastruktur bietet dafür eine relevante praktische Grundlage, ohne die Besonderheiten Ihrer konkreten Umgebung vorwegzunehmen.`,
     evidence[0].de,
@@ -589,8 +589,8 @@ export function buildCoverLetter(job, posting, languagePreference) {
 export function buildApplicationRemarks(job, posting, languagePreference) {
   const language = String(languagePreference || '').toLowerCase() === 'en' ? 'en' : 'de';
   if(isVerifiedUnsolicitedPosting(posting))return {language,body:language==='de'
-    ? 'Ich interessiere mich für Aufgaben in der IT-Infrastruktur und Systemadministration.'
-    : 'I am interested in IT infrastructure and systems administration opportunities.',manualEdited:false,evidenceIds:[]};
+    ? 'Ich interessiere mich für den Betrieb von Windows- und Linux-Servern und die Wartung von VMware-Hosts.'
+    : 'I am interested in infrastructure operations roles focused on Windows and Linux servers and VMware host maintenance.',manualEdited:false,evidenceIds:['ev.global.operations']};
   const title = cleanText(job.title || (language === 'de' ? 'die ausgeschriebene Position' : 'the advertised position'));
   const company = cleanText(job.company || (language === 'de' ? 'Ihrem Unternehmen' : 'your organisation'));
   const requirements = salientRequirements(posting.text, language).slice(0, 2);
@@ -660,7 +660,7 @@ function resumeSectionLabels(language) {
 function localizedSkillItems(group, language) {
   if (language !== 'de') return group.items;
   const translations = new Map([
-    ['Host maintenance','Host-Wartung'],['VM provisioning','VM-Provisionierung'],['Datacentre migrations','Rechenzentrumsmigrationen'],
+    ['Host maintenance','Host-Wartung'],['VM provisioning','VM-Provisionierung'],['Datacentre migrations','Rechenzentrumsmigrationen'],['Clusters','Cluster'],
     ['PowerShell (praktische Kenntnisse / practical knowledge)','PowerShell (praktische Kenntnisse)'],['Python (praktische Kenntnisse / practical knowledge)','Python (praktische Kenntnisse)'],
     ['Package, service, permission, storage and lifecycle administration','Paket-, Service-, Berechtigungs-, Storage- und Lifecycle-Administration'],
     ['Incident Management','Incident Management'],['Problem Management','Problem Management'],['Change Management','Change Management'],
@@ -683,6 +683,7 @@ export function buildResume(job, posting, language='de') {
   const tokens = jdTokens(posting.text);
   const skills = definition.order.map(id => profile.skills.find(group => group.id === id)).filter(Boolean);
   const supportRole=infrastructureHelpdesk(posting.text);
+  const generalApplication=isVerifiedUnsolicitedPosting(posting);
   const roleLimits = { 'current-infrastructure':4, 'global-operations':3, 'regional-operations':2, 'cloud-lead':supportRole || cluster === 'azure' || cluster === 'lead' ? 4 : 2, 'platform-operations':1, 'm365-support':1 };
   const projects=infrastructureProjectEvidence(posting.text);
   const selectedRoles = profile.roles.map(role => {
@@ -692,7 +693,9 @@ export function buildResume(job, posting, language='de') {
     const supportProof=supportRole ? role.bullets.filter(bullet=>role.id==='cloud-lead'
       ? bullet.tags.includes('entra')||bullet.tags.includes('vpn')
       : role.id==='m365-support'&&bullet.tags.includes('identity')&&!bullet.tags.includes('exchange')) : [];
-    const protectedProof=[proof,...supportProof].filter(Boolean);
+    const generalProof=generalApplication&&role.id==='global-operations'
+      ? role.bullets.find(bullet=>bullet.tags.includes('vmware')&&bullet.tags.includes('virtualization')):null;
+    const protectedProof=[proof,...supportProof,generalProof].filter(Boolean);
     const limit=roleLimits[role.id]||2;
     return {...role,protectedProof,selectedBullets:[...protectedProof,...topBullets({...role,bullets:role.bullets.filter(item=>!protectedProof.includes(item))},tokens,cluster,limit-protectedProof.length)]};
   });
@@ -712,7 +715,10 @@ export function buildResume(job, posting, language='de') {
     ...documentHeaderLines(language,definition.headline[language]),
     profile.identity.workAuthorisation[language],
     '',
-    supportRole ? (language==='de'
+    generalApplication?(language==='de'
+      ? 'Senior Infrastructure Engineer mit Erfahrung in Windows- und Linux-Betrieb, Ansible und hybriden Azure-/VMware-Netzen.'
+      : 'Senior infrastructure engineer with experience in Windows and Linux operations, Ansible automation, and hybrid Azure and VMware networks.')
+    : supportRole ? (language==='de'
       ? 'Senior Infrastructure Engineer mit Erfahrung in Active Directory, hybriden Azure-/VMware-Netzen und Microsoft-365-Anwender-Support.'
       : 'Senior infrastructure engineer with experience in Active Directory, hybrid Azure and VMware networks, and Microsoft 365 user support.') : summaryFor(cluster, language),
     '', labels.qualifications,
