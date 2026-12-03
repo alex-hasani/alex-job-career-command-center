@@ -7,6 +7,7 @@ import { basename, dirname, join, extname, resolve } from 'node:path';
 import { createHash, randomUUID } from 'node:crypto';
 import { openJobDatabase } from './job-database.mjs';
 import { createCoverLetterService, isCompleteJobDescription } from './cover-letter-generator.mjs';
+import { isVerifiedUnsolicitedPosting, unsolicitedFormEmployer } from './application-posting-sources.mjs';
 import { createFastApplyService } from './fast-apply-service.mjs';
 import { createWebsiteApplyAgent } from './website-apply-agent.mjs';
 import { createChromeHelperClient } from './chrome-helper-client.mjs';
@@ -1357,7 +1358,7 @@ async function retryCurrentBrowserPage(input,{agent=websiteApply,account=null}={
       if(/^(?:utm_.+|gclid|fbclid)$/i.test(name))keyUrl.searchParams.delete(name);
     }
     return {
-      id:`adhoc-${createHash('sha256').update(keyUrl.href).digest('hex').slice(0,32)}`,
+      id:`adhoc-${createHash('sha256').update(unsolicitedFormEmployer(url)?`${keyUrl.origin}${keyUrl.pathname}?sid=0`:keyUrl.href).digest('hex').slice(0,32)}`,
       title:String(input.title||'Ad-hoc website application').trim(),
       company:String(input.company||new URL(url).hostname).trim(),
       location:'',url,applicationStatus:'Preparing'
@@ -1374,16 +1375,21 @@ async function retryCurrentBrowserPage(input,{agent=websiteApply,account=null}={
       }
       const unsaved=job.id.startsWith('adhoc-');
       let preparedJob=job;
-      let applicationPackage=unsaved?null:await coverLetters.readPackage(job);
+      let applicationPackage=(unsaved||unsolicitedFormEmployer(job.url))?null:await coverLetters.readPackage(job);
       if(!applicationPackage?.quality?.applicationReady) {
-        const validAdvert=observed=>observed&&sameWebPage(observed.url,job.url)&&observed.title&&observed.company&&isCompleteJobDescription(observed.text);
+        const validAdvert=observed=>observed&&sameWebPage(observed.url,job.url)&&observed.title&&observed.company&&
+          (isVerifiedUnsolicitedPosting(observed)||(!observed.kind&&isCompleteJobDescription(observed.text)));
         const observed=validAdvert(capturedPosting)?capturedPosting:await agent.posting(job.id,{currentAdvert:true});
         if(!validAdvert(observed))
           throw new Error('This tab did not expose a complete vacancy with a verifiable role and employer. Open the original advert in Chrome and retry.');
-        const posting={...observed,complete:true};
-        preparedJob={...job,...(unsaved?{title:observed.title,company:observed.company,location:observed.location||'Location not stated'}:{}),
-          description:posting.text,jdSnapshot:posting.text,jdFetched:true,jdSource:posting.source,jdRetrievedAt:posting.retrievedAt,lastVerifiedAt:posting.retrievedAt};
+        const unsolicited=isVerifiedUnsolicitedPosting(observed);
+        const posting={...observed,complete:!unsolicited};
+        if(unsolicited){const formUrl=new URL(posting.url);posting.url=`${formUrl.origin}${formUrl.pathname}?sid=0`;}
+        preparedJob={...job,...(unsaved||unsolicited?{title:observed.title,company:observed.company,location:observed.location||'Location not stated'}:{}),
+          ...(unsolicited?{}:{description:posting.text,jdSnapshot:posting.text,jdFetched:true,jdSource:posting.source,jdRetrievedAt:posting.retrievedAt}),
+          lastVerifiedAt:posting.retrievedAt};
         applicationPackage=await coverLetters.readPackage(preparedJob);
+        if(unsolicited&&applicationPackage?.posting?.kind!=='unsolicited')applicationPackage=null;
         if(!applicationPackage?.quality?.applicationReady){
           agent.showDocumentReview(job.id);
           applicationPackage=await coverLetters.prepare(preparedJob,'',{scope:'full',posting,reviewCheckpoint:agent.reviewCheckpoint(job.id)});

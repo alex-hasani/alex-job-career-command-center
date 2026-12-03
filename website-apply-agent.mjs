@@ -4,6 +4,7 @@ import { createHash, randomUUID } from 'node:crypto';
 import { chromeDevtoolsInternals } from './chrome-devtools-client.mjs';
 import { createChromeHelperClient } from './chrome-helper-client.mjs';
 import { assertEmployerPdfLayout } from './application-pdf-layout.mjs';
+import { CURRENT_CHROME_ADVERT, UNSOLICITED_FORM, UNSOLICITED_TITLE, UNSOLICITED_CONTEXT, unsolicitedFormEmployer } from './application-posting-sources.mjs';
 
 const FINAL=/\b(?:submit|send application|submit application|application abschicken|bewerbung absenden|bewerbung einreichen|jetzt verbindlich bewerben|envoyer (?:la )?candidature|invia(?:re)? (?:la )?candidatura|enviar (?:la )?(?:solicitud|candidatura))\b/i;
 const ADVANCE=/\b(?:next|continue|weiter|fortfahren|proceed|save and continue|speichern und weiter|lebenslauf hochladen|cv hochladen|resume upload|upload resume|upload cv|suivant|continuer|volgende|doorgaan|siguiente|continuar|avanti|prosegui|dalej)\b/i;
@@ -231,6 +232,33 @@ function openBoundXingApplication(expected){
   if(controls.length!==1)return false;
   controls[0].click();return true;
 }
+function visibleUnsolicitedForm(){
+  const normalize=value=>String(value||'').replace(/\s+/g,' ').trim();
+  const visible=input=>Boolean(input.getClientRects().length&&getComputedStyle(input).visibility==='visible');
+  const label=input=>{
+    const associated=normalize([...Array.from(input.labels||[],node=>node.textContent),input.getAttribute('aria-label')].filter(Boolean).join(' '));
+    if(associated)return associated;
+    for(let parent=input.parentElement,depth=0;parent&&parent!==input.form&&depth<3;parent=parent.parentElement,depth++){
+      if(parent.querySelectorAll('input,textarea,select').length!==1)break;
+      const local=normalize(parent.innerText);
+      if(local&&local.length<=65)return local;
+    }
+    return '';
+  };
+  const forms=[...document.forms].filter(form=>{
+    const action=new URL(form.action,location.href);
+    if(action.origin!==location.origin)return false;
+    const inputs=[...form.elements].filter(input=>input instanceof HTMLInputElement&&input.form===form);
+    const has=pattern=>inputs.some(input=>visible(input)&&pattern.test(label(input)));
+    const purpose=inputs.filter(input=>visible(input)&&/^text$/i.test(input.type)&&/\bgesuchte tätigkeit\b/i.test(label(input)));
+    return purpose.length===1&&/^initiativbewerbung$/i.test(normalize(purpose[0].value))
+      &&has(/\bvorname\b/i)&&has(/\bnachname\b/i)&&has(/e.?mail/i)
+      &&inputs.some(input=>input.type==='file'&&!input.disabled)
+      &&!inputs.some(input=>input.type==='password');
+  });
+  return forms.length===1?{url:location.href}:null;
+}
+
 function visibleBrowserAdvert(){
   const clean=value=>String(value||'').replace(/\s+/g,' ').trim();
   const key=value=>clean(value).toLowerCase();
@@ -409,7 +437,12 @@ export function createWebsiteApplyAgent({ workspace, coverLetters, profile, onEv
         if(session.chromeVacancy?!current:!await pageExists(session.pageId)) { clearInterval(session.timer); return set(session,'closed','The Google Chrome application tab was closed before submission.'); }
         const id=session.chromeVacancy&&xingVacancyId(session.originUrl);
         if(id&&xingVacancyId(current.url)!==id)throw new Error('The active page is not the selected XING vacancy. No fields or files were changed on that page.');
-        await dismissCookieBanner(session.pageId);
+        const unsolicited=session.postingSnapshot?.source===UNSOLICITED_FORM;
+        if(unsolicited){
+          const form=await chrome.evaluate(session.pageId,visibleUnsolicitedForm.toString());
+          if(!form||normalizeTabUrl(form.url)!==normalizeTabUrl(session.originUrl))
+            throw new Error('The unsolicited application form changed. No fields or files were modified on this page.');
+        }else await dismissCookieBanner(session.pageId);
         const state=await snapshot(session.pageId);
         if(state.url) session.visitedUrls.add(state.url);
         if(state.captcha) return set(session,'waiting_for_login','Complete the CAPTCHA in Google Chrome; the agent will continue automatically.');
@@ -418,6 +451,7 @@ export function createWebsiteApplyAgent({ workspace, coverLetters, profile, onEv
         const fields=await fill(session.pageId,session.values,session.files,session.uploadedFileKinds,session.uploadedFilePaths), unknowns=await requiredUnknowns(session.pageId), refreshed=await snapshot(session.pageId);
         if(unknowns.length) return set(session,'needs_review',`Complete these unknown required fields in Google Chrome: ${unknowns.join(', ')}. The agent will continue afterward.`);
         if(refreshed.final) return set(session,'ready_for_final_confirmation','All recognised fields and required PDF controls are ready. Review Google Chrome and confirm final submission in Alex Job.');
+        if(unsolicited)return set(session,'needs_review','Review the populated general application in Chrome. Alex Job will not click any application buttons on this form.');
         let moved=await advance(session.pageId);
         if(!moved&&fields.length===0) moved=await navigateToApplication(session);
         if(moved) session.steps+=1;
@@ -545,12 +579,21 @@ export function createWebsiteApplyAgent({ workspace, coverLetters, profile, onEv
   async function posting(jobId,{currentAdvert=false}={}) {
     return busy(async()=>{ const session=sessions.get(jobId); if(!session||(!currentAdvert&&!await pageExists(session.pageId))) throw new Error('The Google Chrome application tab is no longer open');
     if(currentAdvert){
+      const employer=unsolicitedFormEmployer(session.originUrl);
+      if(employer){
+        const form=await chrome.evaluate(session.pageId,visibleUnsolicitedForm.toString());
+        if(form&&normalizeTabUrl(form.url)===normalizeTabUrl(session.originUrl)){
+          const posting={kind:'unsolicited',url:form.url,title:UNSOLICITED_TITLE,company:employer,text:UNSOLICITED_CONTEXT,source:UNSOLICITED_FORM,retrievedAt:new Date().toISOString()};
+          session.postingSnapshot=posting;
+          return posting;
+        }
+      }
       // The helper evaluates the source and invokes the resulting function.
       // Passing an already-invoked expression makes it try to call the result.
       const observed=await chrome.evaluate(session.pageId,visibleBrowserAdvert.toString());
       if(!observed?.text||normalizeTabUrl(observed.url)!==normalizeTabUrl(session.originUrl))
         throw new Error('Open the original vacancy with its full job description in this Chrome tab and try again. No application was submitted.');
-      const advert={...observed,source:'exact vacancy rendered in the current Chrome tab',retrievedAt:new Date().toISOString()};
+      const advert={...observed,source:CURRENT_CHROME_ADVERT,retrievedAt:new Date().toISOString()};
       session.postingSnapshot=advert;
       return advert;
     }
@@ -568,10 +611,15 @@ export function createWebsiteApplyAgent({ workspace, coverLetters, profile, onEv
     return busy(async()=>{
       const session=sessions.get(jobId);
       if(!session||(session.chromeVacancy?!await selectedPage(session.pageId):!await pageExists(session.pageId)))throw new Error('The Google Chrome application tab is no longer open');
-      if(session.postingSnapshot?.source==='exact vacancy rendered in the current Chrome tab'){
+      if([CURRENT_CHROME_ADVERT,UNSOLICITED_FORM].includes(session.postingSnapshot?.source)){
         const url=await chrome.evaluate(session.pageId,'()=>location.href');
         if(!normalizeTabUrl(url)||![...session.visitedUrls].some(item=>normalizeTabUrl(item)===normalizeTabUrl(url)))
           throw new Error('The Chrome tab moved to an unrelated page while documents were being reviewed. No fields or files were changed on that page.');
+        if(session.postingSnapshot.source===UNSOLICITED_FORM){
+          const form=await chrome.evaluate(session.pageId,visibleUnsolicitedForm.toString());
+          if(!form||normalizeTabUrl(form.url)!==normalizeTabUrl(url))
+            throw new Error('The unsolicited application form changed. No fields or files were modified.');
+        }
       }
       const form=profile.applicationForm||{}, identity=profile.identity||{};
       const values={firstName:form.firstName,lastName:form.lastName,email:identity.email,phone:form.phoneInternational||identity.phone};
@@ -590,6 +638,7 @@ export function createWebsiteApplyAgent({ workspace, coverLetters, profile, onEv
         return true;
       };
       if(await prefill())return true;
+      if(session.postingSnapshot?.source===UNSOLICITED_FORM)return false;
       const opened=await navigateToApplication(session);
       if(opened&&!(session.chromeVacancy&&xingVacancyId(session.originUrl)))await prefill();
       return opened;

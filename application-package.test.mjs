@@ -3,7 +3,9 @@ import assert from 'node:assert/strict';
 import { mkdtemp, mkdir, readFile, rm, writeFile } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
-import { applicationDocumentMetadata, applicationDocumentsRoot, buildApplicationRemarks, buildCoverLetter, buildResume, compactDocumentFileName } from './cover-letter-generator.mjs';
+import { applicationDocumentMetadata, applicationDocumentsRoot, buildApplicationRemarks, buildCoverLetter, buildResume, compactDocumentFileName, createCoverLetterService } from './cover-letter-generator.mjs';
+import { createApplicationWritingReviewer } from './application-writing-review.mjs';
+import { CURRENT_CHROME_ADVERT, UNSOLICITED_FORM, UNSOLICITED_TITLE, UNSOLICITED_CONTEXT } from './application-posting-sources.mjs';
 import { migrateApplicationDocuments } from './migrate-application-documents.mjs';
 
 const job = { company:'Test Employer', title:'Senior Hybrid Infrastructure Engineer', location:'Stuttgart' };
@@ -34,6 +36,34 @@ test('agency helpdesk drafting uses fictional support evidence and no personal m
     assert.match(remarks.body,language==='de'?/lokalen Profil bestätigt/:/confirmed in the local profile/);
     assert.doesNotMatch(remarks.body,/\d+\s*%/);
   }
+});
+
+test('fixture unsolicited applications and exact Chrome vacancies become ready only after independent review',async t=>{
+  const workspace=await mkdtemp(join(tmpdir(),'example-application-'));
+  t.after(()=>rm(workspace,{recursive:true,force:true}));
+  const approvedEvidencePath=join(workspace,'evidence.json');
+  await writeFile(approvedEvidencePath,JSON.stringify({evidence_blocks:['ev.current.infrastructure','ev.global.operations','ev.cloud.hybrid','ev.support.m365','ev.reference.current'].map(id=>({id}))}));
+  let reviewCount=0;
+  const writingReviewer=createApplicationWritingReviewer({workspace,agent:async({outputSchema})=>{
+    assert.ok(!outputSchema.properties.documents,'a verified starting draft goes straight to review');
+    reviewCount++;
+    return {approved:true,findings:[]};
+  }});
+  const service=createCoverLetterService({workspace,approvedEvidencePath,writingReviewer});
+  const general={id:'fixture-general',title:UNSOLICITED_TITLE,company:'Example Recruiting',url:'https://recruiting.example.test/applicationForm.php?sid=0'};
+  const noJd={kind:'unsolicited',source:UNSOLICITED_FORM,text:UNSOLICITED_CONTEXT,title:general.title,company:general.company,url:general.url,complete:false};
+  await assert.rejects(service.prepare(general,'',{posting:{...noJd,url:noJd.url.replace('sid=0','sid=1')},reviewCheckpoint:{}}),/description could not be retrieved/);
+  const prepared=await service.prepare(general,'',{posting:noJd,reviewCheckpoint:{}});
+  assert.equal(prepared.quality.jdComplete,false);
+  assert.equal(prepared.quality.applicationReady,true);
+  assert.equal(prepared.posting.kind,'unsolicited');
+  assert.match(prepared.documents.coverLetter.de.body,/bewerbe mich initiativ/);
+  const exact={...job,id:'fixture-exact',url:'https://recruiting.example.test/jobs/one'};
+  const advert={url:exact.url,source:CURRENT_CHROME_ADVERT,complete:true,text:('Responsibilities: Active Directory, network infrastructure and helpdesk support. Requirements: Windows Server, troubleshooting, VLAN and VPN. ').repeat(12)};
+  const browserPackage=await service.prepare(exact,'',{posting:advert,reviewCheckpoint:{}});
+  assert.equal(browserPackage.quality.applicationReady,true);
+  assert.equal(browserPackage.quality.jdComplete,true);
+  assert.equal(reviewCount,2);
 });
 
 test('generated application files use the central Documents archive', () => {

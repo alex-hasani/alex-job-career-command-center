@@ -15,6 +15,7 @@ import JSZip from 'jszip';
 import { PDFDocument } from 'pdf-lib';
 import { canonicalResumeProfile } from './canonical-resume-profile.mjs';
 import { createApplicationWritingReviewer, assertWritingReview, hasCurrentWritingReview } from './application-writing-review.mjs';
+import { CURRENT_CHROME_ADVERT, isVerifiedUnsolicitedPosting } from './application-posting-sources.mjs';
 
 const MAX_JD_LENGTH = 45000;
 const MAX_LETTER_LENGTH = 12000;
@@ -548,14 +549,23 @@ export function buildCoverLetter(job, posting, languagePreference) {
   const requirementPhrase = requirements.slice(0,3).join(language === 'de' ? ', ' : ', ');
   const supportRole = infrastructureHelpdesk(posting.text);
   const agency = /(?:für (?:unseren|unserem) (?:mandanten|kunden)|on behalf of (?:our|a) client|our client is (?:looking|seeking))/i.test(posting.text);
-  const paragraphs = supportRole ? (language === 'de' ? [
+  const general=isVerifiedUnsolicitedPosting(posting);
+  const paragraphs = general?(language==='de'?[
+    'Ich bewerbe mich initiativ für eine Aufgabe in der IT-Infrastruktur oder Systemadministration. Besonders interessieren mich der Betrieb von Systemen und der technische Support.',
+    evidenceCatalogue.find(item=>item.id==='ev.support.m365').de,
+    'Gerne bespreche ich mit Ihnen, in welchem Bereich ich Ihr Team unterstützen könnte.'
+  ]:[
+    'I am getting in touch to ask about opportunities in IT infrastructure or systems administration.',
+    evidenceCatalogue.find(item=>item.id==='ev.support.m365').en,
+    'I would be happy to discuss where my experience could fit.'
+  ]):supportRole ? (language === 'de' ? [
     agency ? 'Die Stelle bei Ihrem Kunden interessiert mich, weil sie Infrastruktur-Betrieb und Anwender-Support verbindet.' : 'Die Stelle interessiert mich, weil sie Infrastruktur-Betrieb und Anwender-Support verbindet.',
     evidenceCatalogue.find(item=>item.id==='ev.support.m365').de,
-    'Diese Erfahrung möchte ich nutzen, um Anwendern bei Anmeldeproblemen und der Einrichtung ihrer Geräte zu helfen. Ich freue mich auf ein Gespräch.'
+    'Meine Erfahrung mit Windows Server und hybrider Identität mit Active Directory hilft mir, Störungen bei Benutzerkonten einzugrenzen. Ich möchte Anwendern bei Anmeldeproblemen und bei der Einrichtung ihrer Geräte helfen.'
   ] : [
     agency ? 'I am interested in the role with your client because it combines infrastructure operations and user support.' : 'I am interested in this role because it combines infrastructure operations and user support.',
     evidenceCatalogue.find(item=>item.id==='ev.support.m365').en,
-    'I would bring this experience to the helpdesk when users have trouble signing in or setting up their devices. I would be happy to discuss the role.'
+    'My Windows Server operations and Active Directory experience would help me investigate account and access issues. I can investigate Microsoft 365 sign-in tickets and help users set up their devices.'
   ]) : language === 'de' ? [
     `Die Position ${title} bei ${company} interessiert mich, weil sie ${requirementPhrase} mit zuverlässigem, serviceorientiertem Infrastruktur-Betrieb verbindet. Meine mehrjährige Erfahrung in Systemadministration und IT-Infrastruktur bietet dafür eine relevante praktische Grundlage, ohne die Besonderheiten Ihrer konkreten Umgebung vorwegzunehmen.`,
     evidence[0].de,
@@ -567,17 +577,20 @@ export function buildCoverLetter(job, posting, languagePreference) {
     `${evidence[1]?.en || evidence[0].en} This gives me credible points of connection with ${requirements.slice(0,3).join(', ')}, together with incident, change and release processes.`,
     `Language proficiency and work authorisation are taken only from the verified local profile. I would welcome a conversation to understand your environment and priorities more fully and to explore where my experience could usefully support ${company}.`
   ];
-  const greeting = language === 'de' ? 'Sehr geehrte Damen und Herren,' : `Dear ${company} Recruitment Team,`;
+  const greeting = language === 'de' ? 'Sehr geehrte Damen und Herren,' : general?'Dear Recruitment Team,':`Dear ${company} Recruitment Team,`;
   const closing = language === 'de' ? 'Mit freundlichen Grüßen' : 'Yours sincerely';
-  const subject = language === 'de' ? `Bewerbung als ${title}` : `Application for ${title}`;
+  const subject = general?(language==='de'?title:`${title} — General IT application`):language === 'de' ? `Bewerbung als ${title}` : `Application for ${title}`;
   const date = language === 'de' ? formatGermanDate() : formatEnglishDate();
   const signer = canonicalResumeProfile.identity.name;
   const body = [greeting, ...paragraphs, closing, signer].join('\n\n');
-  return { language, languagePreference:preference, headline, headerLines, subject, date, greeting, paragraphs, closing, signer, body, evidenceIds:supportRole?['ev.support.m365']:[...new Set(evidence.map(item => item.id))], requirements };
+  return { language, languagePreference:preference, headline, headerLines, subject, date, greeting, paragraphs, closing, signer, body, evidenceIds:general?['ev.support.m365']:supportRole?['ev.support.m365','ev.current.infrastructure','ev.cloud.hybrid']:[...new Set(evidence.map(item => item.id))], requirements };
 }
 
 export function buildApplicationRemarks(job, posting, languagePreference) {
   const language = String(languagePreference || '').toLowerCase() === 'en' ? 'en' : 'de';
+  if(isVerifiedUnsolicitedPosting(posting))return {language,body:language==='de'
+    ? 'Ich interessiere mich für Aufgaben in der IT-Infrastruktur und Systemadministration.'
+    : 'I am interested in IT infrastructure and systems administration opportunities.',manualEdited:false,evidenceIds:[]};
   const title = cleanText(job.title || (language === 'de' ? 'die ausgeschriebene Position' : 'the advertised position'));
   const company = cleanText(job.company || (language === 'de' ? 'Ihrem Unternehmen' : 'your organisation'));
   const requirements = salientRequirements(posting.text, language).slice(0, 2);
@@ -726,8 +739,8 @@ export function buildResume(job, posting, language='de') {
     headline:definition.headline[language],
     summary:summaryFor(cluster, language),
     keyQualifications,
-    requiredRoleLines:roles.flatMap(role=>role.protectedProof.map(proof=>({
-      heading:`${role.officialTitle[language]} | ${role.employer} | ${role.location} | ${role.dates[language]}`,
+    requiredRoleLines:roles.flatMap(role=>role.protectedProof.map((proof,index)=>({
+      heading:index===0?`${role.officialTitle[language]} | ${role.employer} | ${role.location} | ${role.dates[language]}`:`• ${role.protectedProof[index-1][language]}`,
       line:`• ${proof[language]}`
     }))),
     skillGroups:skills,
@@ -1004,8 +1017,8 @@ export function createCoverLetterService({ workspace, approvedEvidencePath, writ
   async function prepare(job, suppliedDescription='', options={}) {
     await assertEvidenceReady();
     if (!job) throw new Error('A saved job record is required before preparing an application');
-    const posting = await retrievePosting(job, suppliedDescription);
-    if (!posting.complete) {
+    const posting = options.posting || await retrievePosting(job, suppliedDescription);
+    if (!posting.complete&&!isVerifiedUnsolicitedPosting(posting)) {
       const error = new Error('The complete job description could not be retrieved. Paste the JD into the preparation window and try again.');
       error.code = 'NEEDS_JOB_DESCRIPTION';
       error.details = posting;
@@ -1020,7 +1033,8 @@ export function createCoverLetterService({ workspace, approvedEvidencePath, writ
     const versionNumber = Math.max(0,...priorVersions.map(version => Number(version.versionNumber) || 0)) + 1;
     const scope = ['cv','coverLetter','full'].includes(options.scope) ? options.scope : 'full';
     const next = createVersion(job, posting, versionNumber, scope);
-    const reviewed=await writingReviewer({job,posting,documents:next.documents,reviewCheckpoint:options.reviewCheckpoint,evidence:{profile:canonicalResumeProfile,approvedEvidence:await assertEvidenceReady()}});
+    const reviewFirst=Boolean(options.reviewCheckpoint&&(isVerifiedUnsolicitedPosting(posting)||(posting.source===CURRENT_CHROME_ADVERT&&infrastructureHelpdesk(posting.text))));
+    const reviewed=await writingReviewer({job,posting,documents:next.documents,reviewCheckpoint:options.reviewCheckpoint,reviewFirst,evidence:{profile:canonicalResumeProfile,approvedEvidence:await assertEvidenceReady()}});
     next.documents=reviewed.documents;
     next.audit.writingReview=reviewed.review;
     data = {
@@ -1154,7 +1168,9 @@ export function createCoverLetterService({ workspace, approvedEvidencePath, writ
     const active = current(data);
     active.documents.remarks ||= { de:buildApplicationRemarks(data.job,data.posting,'de'), en:buildApplicationRemarks(data.job,data.posting,'en') };
     const trustedFullSource = /^(exact LinkedIn guest posting|exact posting structured JD|exact posting main JD content|exact posting page content|exact posting rendered in local browser|exact posting via public text reader|exact posting via federal job database|exact posting discovered via Google|user-pasted full job description|stored full tracker JD snapshot)$/.test(data.posting.source);
-    const jdComplete = trustedFullSource && isCompleteJobDescription(data.posting.text,data.posting.source === 'user-pasted full job description' ? MIN_PASTED_JD_LENGTH : MIN_RETRIEVED_JD_LENGTH);
+    const jdComplete = (trustedFullSource||data.posting.source===CURRENT_CHROME_ADVERT) && isCompleteJobDescription(data.posting.text,data.posting.source === 'user-pasted full job description' ? MIN_PASTED_JD_LENGTH : MIN_RETRIEVED_JD_LENGTH);
+    const unsolicited=isVerifiedUnsolicitedPosting(data.posting);
+    const sourceReady=jdComplete||unsolicited;
     const documents = {
       ...Object.fromEntries(['cv','coverLetter'].map(type => [type,Object.fromEntries(['de','en'].map(language => [language,publicDocument(data.job,active,type,language,active.documents[type][language])]))])),
       remarks:Object.fromEntries(['de','en'].map(language => [language,{ ...active.documents.remarks[language] }]))
@@ -1164,7 +1180,7 @@ export function createCoverLetterService({ workspace, approvedEvidencePath, writ
     return {
       packageKey:data.packageKey,
       job:data.job,
-      posting:{ source:data.posting.source,text:data.posting.text,retrievedAt:data.posting.retrievedAt,retrievalError:data.posting.retrievalError || '',characterCount:data.posting.text.length },
+      posting:{ source:data.posting.source,text:data.posting.text,retrievedAt:data.posting.retrievedAt,retrievalError:data.posting.retrievalError || '',characterCount:data.posting.text.length,...(unsolicited?{kind:'unsolicited'}:{}) },
       currentVersion:active.versionNumber,
       documents,
       variants,
@@ -1174,7 +1190,7 @@ export function createCoverLetterService({ workspace, approvedEvidencePath, writ
       customizationSummary:active.customizationSummary,
       evidenceTrace:active.evidenceTrace,
       history,
-      quality:{ jdComplete,writingReview:active.audit?.writingReview || null,applicationReady:Boolean(jdComplete && hasCurrentWritingReview(data.job,active.documents,active.audit?.writingReview) && documents.cv.de && documents.cv.en && documents.coverLetter.de && documents.coverLetter.en),warning:!jdComplete ? 'Regenerate from the complete job description.' : hasCurrentWritingReview(data.job,active.documents,active.audit?.writingReview) ? '' : 'Regenerate for the required independent Codex writing review.' },
+      quality:{ jdComplete,writingReview:active.audit?.writingReview || null,applicationReady:Boolean(sourceReady && hasCurrentWritingReview(data.job,active.documents,active.audit?.writingReview) && documents.cv.de && documents.cv.en && documents.coverLetter.de && documents.coverLetter.en),warning:!sourceReady ? 'Regenerate from the complete job description.' : hasCurrentWritingReview(data.job,active.documents,active.audit?.writingReview) ? '' : 'Regenerate for the required independent Codex writing review.' },
       lifecycle:data.lifecycle,
       createdAt:data.createdAt,
       updatedAt:data.updatedAt,
