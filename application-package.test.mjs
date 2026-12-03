@@ -11,6 +11,16 @@ const posting = {
   text:'Responsibilities include Windows Server, Active Directory, VMware vSphere, Azure hybrid infrastructure, Linux operations, Ansible automation, incident management, backup and recovery. Requirements include enterprise infrastructure experience, English communication, Terraform and Kubernetes as desirable skills.'
 };
 
+test('infrastructure projects retain verified relocation, incident and recovery evidence under their roles',()=>{
+  const advert={text:'Projektierung und Leitung von Projekten im Infrastrukturumfeld. Rechenzentrumsbetrieb, VMware, Datensicherung und IT Helpdesk.'};
+  for(const language of ['de','en']){
+    const cv=buildResume(job,advert,language);
+    assert.equal(cv.requiredRoleLines.length,3);
+    for(const {heading,line} of cv.requiredRoleLines)assert.ok(cv.body.includes(heading+'\n'+line));
+  }
+  assert.match(buildCoverLetter(job,advert,'de').body,/den Helpdesk bei Störungen und technischen Rückfragen unterstützen/);
+});
+
 test('generated application files use the central Documents archive', () => {
   assert.equal(
     applicationDocumentsRoot('C:/Career'),

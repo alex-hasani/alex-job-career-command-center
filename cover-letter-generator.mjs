@@ -524,6 +524,12 @@ function documentHeaderLines(language, headline) {
   return [identity.name,headline,`${location} | ${identity.phone} | ${identity.email}`,`LinkedIn: ${identity.linkedin} | GitHub: ${identity.github}`];
 }
 
+function infrastructureProjectEvidence(text='') {
+  return /(?:\binfrastruktur(?:projekte?|umfeld|landschaft|betrieb)\b|\binfrastruktur\b|\binfrastructure\b)/i.test(text)
+    && /\b(?:projekt\p{L}*|project\p{L}*)\b/iu.test(text)
+    && /(?:rechenzentr(?:um|en)|datacent(?:re|er)|data cent(?:re|er))/i.test(text);
+}
+
 export function buildCoverLetter(job, posting, languagePreference) {
   const preference = String(languagePreference || '').toLowerCase();
   if (!['de','en'].includes(preference)) throw new Error('Choose German or English before generating the cover letter');
@@ -539,7 +545,7 @@ export function buildCoverLetter(job, posting, languagePreference) {
     `Die Position ${title} bei ${company} interessiert mich, weil sie ${requirementPhrase} mit zuverlässigem, serviceorientiertem Infrastruktur-Betrieb verbindet. Meine mehrjährige Erfahrung in Systemadministration und IT-Infrastruktur bietet dafür eine relevante praktische Grundlage, ohne die Besonderheiten Ihrer konkreten Umgebung vorwegzunehmen.`,
     evidence[0].de,
     `${evidence[1]?.de || evidence[0].de} Daraus ergeben sich nachvollziehbare Berührungspunkte mit ${requirements.slice(0,3).join(', ')} sowie mit Incident-, Change- und Freigabeprozessen.`,
-    `Meine Sprachkenntnisse und Arbeitserlaubnis werden ausschließlich aus dem verifizierten lokalen Profil übernommen. In einem Gespräch würde ich gern mehr über Ihre konkrete Umgebung und Prioritäten erfahren und gemeinsam prüfen, wo meine Erfahrung ${company} sinnvoll unterstützen kann.`
+    `Meine Sprachkenntnisse und Arbeitserlaubnis werden ausschließlich aus dem verifizierten lokalen Profil übernommen. ${infrastructureProjectEvidence(posting.text)&&/\bhelpdesk\b/i.test(posting.text)?'Ich möchte den Helpdesk bei Störungen und technischen Rückfragen unterstützen.':`In einem Gespräch würde ich gern mehr über Ihre konkrete Umgebung und Prioritäten erfahren und gemeinsam prüfen, wo meine Erfahrung ${company} sinnvoll unterstützen kann.`}`
   ] : [
     `The ${title} opportunity at ${company} interests me because it combines ${requirementPhrase} with reliable, service-oriented infrastructure operations. My years of experience in systems administration and IT infrastructure provide a relevant practical foundation, while I would not presume to know the specifics of your environment before speaking with the team.`,
     evidence[0].en,
@@ -643,9 +649,16 @@ export function buildResume(job, posting, language='de') {
   const tokens = jdTokens(posting.text);
   const skills = definition.order.map(id => profile.skills.find(group => group.id === id)).filter(Boolean);
   const roleLimits = { 'current-infrastructure':4, 'global-operations':3, 'regional-operations':2, 'cloud-lead':cluster === 'azure' || cluster === 'lead' ? 4 : 2, 'platform-operations':1, 'm365-support':1 };
-  const selectedRoles = profile.roles.map(role => ({ ...role, selectedBullets:topBullets(role,tokens,cluster,roleLimits[role.id] || 2) }));
+  const projects=infrastructureProjectEvidence(posting.text);
+  const selectedRoles = profile.roles.map(role => {
+    const proof=projects&&role.bullets.find(bullet=>
+      (bullet.tags.includes('datacenter')&&bullet.tags.some(tag=>tag==='project'||tag==='incident'))||
+      (/backup|restore|datensicherung|wiederherstellung/i.test(posting.text)&&bullet.tags.includes('vmware')&&bullet.tags.includes('recovery')));
+    const limit=roleLimits[role.id]||2;
+    return {...role,proof,selectedBullets:proof?[proof,...topBullets({...role,bullets:role.bullets.filter(item=>item!==proof)},tokens,cluster,limit-1)]:topBullets(role,tokens,cluster,limit)};
+  });
   const allSelected = selectedRoles.flatMap(role => role.selectedBullets.map(bullet => ({ role, bullet, score:bulletRelevance(bullet,tokens,cluster) })));
-  const qualificationBullets = allSelected.sort((a,b) => b.score - a.score).slice(0,3).map(item => item.bullet);
+  const qualificationBullets = allSelected.filter(({role,bullet})=>role.proof!==bullet).sort((a,b) => b.score - a.score).slice(0,3).map(item => item.bullet);
   const keyQualifications = qualificationBullets.map(bullet => bullet[language]);
   const qualificationSet = new Set(qualificationBullets);
   const roles = selectedRoles.map(role => {
@@ -685,6 +698,10 @@ export function buildResume(job, posting, language='de') {
     headline:definition.headline[language],
     summary:summaryFor(cluster, language),
     keyQualifications,
+    requiredRoleLines:roles.filter(role=>role.proof).map(role=>({
+      heading:`${role.officialTitle[language]} | ${role.employer} | ${role.location} | ${role.dates[language]}`,
+      line:`• ${role.proof[language]}`
+    })),
     skillGroups:skills,
     roles,
     labels,

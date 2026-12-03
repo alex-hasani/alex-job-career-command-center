@@ -22,7 +22,10 @@ const reviewSchema=schema({approved:{type:'boolean'},findings:{type:'array',item
 
 function fail(message) { const error=new Error(message);error.code='APPLICATION_REVIEW_REQUIRED';throw error; }
 export function writingDocuments(documents) {
-  return TYPES.flatMap(type=>LANGUAGES.filter(language=>documents[type]?.[language]).map(language=>({id:`${type}.${language}`,body:documents[type][language].body})));
+  return TYPES.flatMap(type=>LANGUAGES.filter(language=>documents[type]?.[language]).map(language=>{
+    const document=documents[type][language];
+    return {id:`${type}.${language}`,body:document.body,...(document.requiredRoleLines?.length?{requiredRoleLines:document.requiredRoleLines}:{})};
+  }));
 }
 function fingerprint(job,documents) {
   const rendered=writingDocuments(documents).map(item=>{
@@ -91,6 +94,9 @@ function applyDraft(documents,result,job) {
       body=body.replace(POSITION_SLOT,()=>job.title);
     }
     for(const line of protectedLines(original))if(line.trim()&&!body.includes(line))fail('Codex changed a protected CV detail. No final files were released.');
+    if(original.requiredRoleLines?.some(({heading,line})=>!body.includes(heading+'\n'+line)))
+      fail('Preserve the verified role evidence directly under its employment heading.');
+    body=body.replace(/\b(?:das|dem) Helpdesk(?= bei Störungen und technischen Rückfragen unterstützen\b)/g,'den Helpdesk');
     if(coverLetter&&!body.includes(job.title))fail('Codex changed or omitted the exact advertised position name.');
     const [type,language]=original.id.split('.');next[type][language].body=body;
   }
