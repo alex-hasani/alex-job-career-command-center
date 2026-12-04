@@ -95,3 +95,6 @@ Local Gmail setup is optional. Copy `gmail-oauth.config.example.json` to the ign
 ## License
 
 Copyright 2026 Alex Hasani. All rights reserved. The source is public for portfolio review; no reuse licence is granted at this time.
+### V6.1 drafting conventions
+
+The portfolio mirrors the concise operational email and evidence-backed cover-letter conventions: no invented employer needs, unnamed recruitment clients, salary, or dates. The private applicant's preference values, coaching records, and employer case materials are not published in the demonstration.

@@ -3,6 +3,7 @@ import { existsSync } from 'node:fs';
 import { randomBytes } from 'node:crypto';
 import { join } from 'node:path';
 import { assertEmployerPdfLayout } from './application-pdf-layout.mjs';
+import { operationalApplicationEmail } from './application-email-copy.mjs';
 
 const EMAIL=/[A-Z0-9._%+-]+@[A-Z0-9.-]+\.[A-Z]{2,}/gi;
 const BLOCKED=/(?:no-?reply|donotreply|privacy|datenschutz|unsubscribe|mailer-daemon)/i;
@@ -60,10 +61,7 @@ function assertApplicationMessage(job,subject,body) {
   }
 }
 function copy(job,lang,senderName) {
-  const role=assertCleanApplicationTitle(job), company=clean(job.company);
-  return lang==='de'
-    ? {subject:`Bewerbung als ${role}`,body:`Guten Tag,\n\nanbei sende ich Ihnen meine Bewerbung als ${role} bei ${company}. Meinen Lebenslauf und mein Anschreiben finden Sie im Anhang.\n\nFür Rückfragen oder ein persönliches Gespräch stehe ich gerne zur Verfügung.\n\nFreundliche Grüße\n${senderName}`}
-    : {subject:`Application for ${role}`,body:`Hello,\n\nPlease find attached my application for the ${role} position at ${company}. My CV and cover letter are attached.\n\nI would be pleased to discuss my experience and the role with you.\n\nKind regards,\n${senderName}`};
+  return operationalApplicationEmail(assertCleanApplicationTitle(job),lang,senderName);
 }
 function mime({from,to,bcc='',subject,body,files}) {
   const boundary=`alex-job-${randomBytes(12).toString('hex')}`;

@@ -87,7 +87,8 @@ test('Fast Apply preserves the exact posted position title and rejects job-card 
   const job={title,company:'Example Employer'};
   const message=fastApplyInternals.copy(job,'de','Verified Candidate');
   assert.equal(message.subject,`Bewerbung als ${title}`);
-  assert.match(message.body,/als IT-Systems Engineer \/ Fachinformatiker \(m\/w\/d\) bei Example Employer\./);
+  assert.match(message.body,/als IT-Systems Engineer \/ Fachinformatiker \(m\/w\/d\)\./);
+  assert.match(message.body,/Telefonat.*Weitere Unterlagen/);
   const contaminated={...job,title:`${title} Example Employer Stuttgart Bewerben Sie sich frühzeitig Vor 5 Tagen`};
   assert.throws(()=>fastApplyInternals.copy(contaminated,'de','Verified Candidate'),/position title contains job-board text/i);
   const service=createFastApplyService({root:'X:/missing-fast-apply-config',workspace:'X:/missing-fast-apply-state',coverLetters:{},senderEmail:'candidate@example.org',senderName:'Verified Candidate'});
