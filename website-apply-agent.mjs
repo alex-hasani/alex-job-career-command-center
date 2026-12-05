@@ -305,7 +305,26 @@ function visibleBrowserAdvert(){
   const description=[...document.querySelectorAll(descriptionSelector)].find(node=>visible(node)&&!node.closest('aside,nav,footer')&&Boolean(postingHeading.compareDocumentPosition(node)&Node.DOCUMENT_POSITION_FOLLOWING));
   const aboutBlock=about?.closest('section,article')||about?.parentElement;
   const aboutText=aboutBlock&&!aboutBlock.contains(postingHeading)?aboutBlock.innerText:about?.nextElementSibling?.innerText;
-  const text=clean(description?.innerText||aboutText||
+  // Amadeus Fire's structured description is only the introduction. Bind
+  // its rendered content to the same reference and exact structured vacancy.
+  let exactVacancyText='';
+  const amadeusRef=/^\/jobs\/[^/]+-(\d+)\/?$/i.exec(location.pathname)?.[1];
+  if(amadeusRef&&/^(?:www\.)?amadeus-fire\.de$/i.test(location.hostname)&&structured?.url){
+    try {
+      const source=new URL(structured.url,location.href);
+      const block=document.querySelector('#af-pdl-job-content-info-placeholder');
+      const sectionNames=[...(block?.querySelectorAll('h2')||[])].filter(visible).map(node=>key(node.innerText));
+      if(source.protocol==='https:'&&/^(?:www\.)?amadeus-fire\.de$/i.test(source.hostname)&&
+        source.pathname.replace(/\/$/,'')===location.pathname.replace(/\/$/,'')&&
+        block?.dataset.referenceNumber===amadeusRef&&visible(block)&&
+        Boolean(postingHeading.compareDocumentPosition(block)&Node.DOCUMENT_POSITION_FOLLOWING)&&
+        sectionNames.includes('ihre aufgaben')&&sectionNames.includes('ihr profil')){
+        exactVacancyText=[...block.querySelectorAll(':scope > .af-pdl-job-content-info')].filter(visible)
+          .filter(section=>section.querySelector('p,ul,ol')).map(section=>section.innerText).join('\n');
+      }
+    }catch{}
+  }
+  const text=clean(exactVacancyText||description?.innerText||aboutText||
     (structured?.description?new DOMParser().parseFromString(String(structured.description),'text/html').body.textContent:'')).slice(0,50000);
   const companySelectors='[itemprop="hiringOrganization"],[data-testid*="company-name"],[class*="company-name"],a[href^="/pages/"],a[href*="://www.xing.com/pages/"]';
   let around=postingHeading.parentElement,company='',city='';
