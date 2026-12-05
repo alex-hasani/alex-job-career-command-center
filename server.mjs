@@ -1400,7 +1400,7 @@ async function retryCurrentBrowserPage(input,{agent=websiteApply,account=null}={
         if(unsolicited&&applicationPackage?.posting?.kind!=='unsolicited')applicationPackage=null;
         if(!portalReady(applicationPackage)){
           agent.showDocumentReview(job.id);
-          applicationPackage=await coverLetters.prepare(preparedJob,'',{scope:'full',posting,portalSalaryOnly:true,reviewCheckpoint:agent.reviewCheckpoint(job.id)});
+          applicationPackage=await coverLetters.prepare(preparedJob,'',{scope:'full',posting,portalSalaryOnly:true,automaticRepair:true,reviewCheckpoint:agent.reviewCheckpoint(job.id)});
           if(!portalReady(applicationPackage))
             throw new Error('Independent review did not clear these documents. No files were attached.');
           if(!unsaved)jobDb.upsertApplicationPackage(job.id,applicationPackage);
@@ -1411,7 +1411,7 @@ async function retryCurrentBrowserPage(input,{agent=websiteApply,account=null}={
       await agent.attach(job.id,preparedJob,applicationPackage,language);
     } catch(error) {
       const needsRevision=error.code==='APPLICATION_REVIEW_REQUIRED'&&Array.isArray(error.reviewFindings);
-      agent.fail(job.id,needsRevision?Object.assign(new Error('Document review blocked this draft. No files were attached and nothing was submitted. Retry to resume the review stage.'),{reviewFindings:error.reviewFindings}):error);
+      agent.fail(job.id,needsRevision?Object.assign(new Error('The documents did not pass the safety review. Nothing was attached or submitted. Retry to continue from the saved draft.'),{reviewFindings:error.reviewFindings}):error);
       logActivity({action:'website_apply.extension_retry',result:'error',jobId:job.id,detail:error.message});
     }
   }

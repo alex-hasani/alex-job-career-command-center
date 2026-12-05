@@ -178,9 +178,10 @@ for(const directory of ['chrome-helper-extension','teaching-chrome-helper-extens
           URL,createHash,validatedApplicationUrl:url=>url,TERMINAL_APPLICATION_STATUSES:new Set(),isCompleteJobDescription:s=>s.includes('Requirements'),
           jobDb:{getJob:()=>null,findJobByApplicationPage:()=>null},withOperationLease:(_kind,_id,fn)=>fn(),logActivity:()=>{},
           isVerifiedUnsolicitedPosting,unsolicitedFormEmployer,portalSalaryFindings,
-          coverLetters:{readPackage:async()=>approved,prepare:async(job,_text,{posting,reviewCheckpoint,portalSalaryOnly})=>{
+          coverLetters:{readPackage:async()=>approved,prepare:async(job,_text,{posting,reviewCheckpoint,portalSalaryOnly,automaticRepair})=>{
             assert.equal(portalSalaryOnly,true);
-            await reviewer({job,posting,reviewCheckpoint,portalSalaryOnly,evidence:{facts:['fixture responsibility']},documents:{
+            assert.equal(automaticRepair,true);
+            await reviewer({job,posting,reviewCheckpoint,portalSalaryOnly,automaticRepair,evidence:{facts:['fixture responsibility']},documents:{
               cv:{de:{body:'Fixture candidate\nFixture engineer\nFixture city\nFixture email\nSupported Windows systems.'},en:{body:'Fixture candidate\nFixture engineer\nFixture city\nFixture email\nMaintained Windows systems.'}}
             }});
             return approved={quality:{applicationReady:true}};
@@ -198,14 +199,10 @@ for(const directory of ['chrome-helper-extension','teaching-chrome-helper-extens
         assert.match((await outcome(disconnected.state.jobId)).message,/did not complete evaluate in time/);
         assert.equal(tabReads,2);assert.equal(advertReads,0);assert.equal(activeReview,0);
         dropReads=1;
-        const rejected=await click();assert.equal(rejected.ok,true,rejected.error);
-        assert.match((await outcome(rejected.state.jobId)).message,/cv.de: Clarify the fixture responsibility/);
-        await popup.getByText(/cv\.de: Clarify the fixture responsibility/).waitFor({timeout:8000});
-        assert.doesNotMatch(xingAgent.status(rejected.state.jobId).message,/Clarify the fixture responsibility/);
-        assert.deepEqual(edits,[['cv.de','cv.en'],['cv.de']]);assert.equal(advertReads,1);
-        assert.equal(xing.url(),advertUrl);
         const resumed=await click();assert.equal(resumed.ok,true,resumed.error);
         assert.match((await outcome(resumed.state.jobId,true)).message,/Gehaltsvorstellung/);
+        assert.doesNotMatch(fixtureStatus(resumed.state.jobId).message,/Clarify the fixture responsibility/);
+        assert.equal(activeReview,3);
         assert.equal(await xing.locator('#salary').inputValue(),'');
         await xing.locator('#salary').fill('61000');
         await xingAgent.drive(resumed.state.jobId);

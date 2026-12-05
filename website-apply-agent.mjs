@@ -525,8 +525,9 @@ export function createWebsiteApplyAgent({ workspace, coverLetters, profile, onEv
     const lang=['de','en'].includes(language)?language:'de';
     const notes=applicationPackage?.documents?.remarks?.[lang]?.body;
     if(typeof notes!=='string'||notes.trim().length<20) throw new Error('Regenerate the application package to review the website application notes.');
-    const cv=await coverLetters.download(job,lang,'pdf','cv',applicationPackage.currentVersion), letter=await coverLetters.download(job,lang,'pdf','coverLetter',applicationPackage.currentVersion);
-    return activateFiles(jobId,job,{cv:cv.path,letter:letter.path},lang,applicationPackage.currentVersion,notes);
+    const cvOrProfile=sessions.get(jobId)?.chromeVacancy&&/\bbewerben Sie sich (?:einfach )?mit (?:Ihrem )?Lebenslauf oder (?:Ihrem )?Xing[-\s]Profil\b/i.test(String(applicationPackage?.posting?.text||'').replace(/\s+/g,' '));
+    const cv=await coverLetters.download(job,lang,'pdf','cv',applicationPackage.currentVersion), letter=cvOrProfile?null:await coverLetters.download(job,lang,'pdf','coverLetter',applicationPackage.currentVersion);
+    return activateFiles(jobId,job,{cv:cv.path,letter:letter?.path},lang,applicationPackage.currentVersion,notes);
   }
   function createSession(job,pageId,message) {
     const session={id:randomUUID(),jobId:job.id,retryJob:job,pageId,originUrl:job.url,status:'opening',message,startedAt:new Date().toISOString(),updatedAt:new Date().toISOString(),steps:0,navigationCount:0,visitedUrls:new Set([job.url]),running:false,files:null,fileEvidence:null,packageIdentity:null,values:{},uploadedFileKinds:new Set(),uploadedFilePaths:new Set(),timer:null};
@@ -706,9 +707,7 @@ export function createWebsiteApplyAgent({ workspace, coverLetters, profile, onEv
     if(session) return session.reviewCheckpoint??={};
   }
   function privateReviewStatus(jobId){
-    const result=publicSession(sessions.get(jobId)),findings=sessions.get(jobId)?.reviewFindings;
-    return result&&findings?.length&&result.status==='failed'
-      ?{...result,message:`${result.message}\n\nReview findings: ${findings.join(' • ')}`}:result;
+    return publicSession(sessions.get(jobId));
   }
   function fail(jobId,error) {
     const session=sessions.get(jobId);

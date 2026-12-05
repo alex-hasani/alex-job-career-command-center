@@ -120,7 +120,7 @@ function citedRepairTargets(findings,allowed){
 }
 export function createApplicationWritingReviewer({agent=runLocalCodex,workspace}={}) {
   const checkpoints=new WeakMap();
-  return async function reviewApplication({job,posting,documents,evidence,tailor=true,rewriteTypes=TYPES,reviewCheckpoint=null,reviewFirst=false,portalSalaryOnly=false}) {
+  return async function reviewApplication({job,posting,documents,evidence,tailor=true,rewriteTypes=TYPES,reviewCheckpoint=null,reviewFirst=false,portalSalaryOnly=false,automaticRepair=false}) {
     if(!job?.title||!posting?.text||!evidence)fail('The posting and career evidence are required for Codex review.');
     if(job.title.includes(POSITION_SLOT))fail('The advertised position contains a reserved placeholder.');
     const currentUserConfirmedFacts=await readCurrentCandidateFacts(workspace);
@@ -144,7 +144,8 @@ export function createApplicationWritingReviewer({agent=runLocalCodex,workspace}
     let next=structuredClone(resume?.next||documents),findings=resume?.findings||[],rounds=resume?.rounds||0;
     let needsReview=resume?.stage==='review'||(!resume&&reviewFirst);
     const save=(stage,result)=>{if(reviewCheckpoint)checkpoints.set(reviewCheckpoint,{key,stage,next,findings,rounds,result});};
-    for(let attempt=0;attempt<(tailor&&!resume&&!reviewFirst?2:1);attempt++){
+    const attempts=tailor&&automaticRepair?(resume?(needsReview?2:1):3):(tailor&&!resume&&!reviewFirst?2:1);
+    for(let attempt=0;attempt<attempts;attempt++){
       if(tailor&&!needsReview){
         const editing=reviewCheckpoint&&rounds?citedRepairTargets(findings,context.editableDocumentIds):context.editableDocumentIds;
         const previous=writingDocuments(next);
@@ -162,7 +163,7 @@ export function createApplicationWritingReviewer({agent=runLocalCodex,workspace}
           // never reach independent review or become a source of candidate facts.
           findings=[error.message];
           save('repair');
-          if(resume||attempt>0)throw Object.assign(error,{reviewFindings:findings});
+          if(automaticRepair?attempt+1===attempts:resume||attempt>0)throw Object.assign(error,{reviewFindings:findings});
           continue;
         }
       }
