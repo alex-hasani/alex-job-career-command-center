@@ -8,6 +8,7 @@ import { createHash, randomUUID } from 'node:crypto';
 import { openJobDatabase } from './job-database.mjs';
 import { createCoverLetterService, isCompleteJobDescription } from './cover-letter-generator.mjs';
 import { isVerifiedUnsolicitedPosting, unsolicitedFormEmployer } from './application-posting-sources.mjs';
+import { portalSalaryFindings } from './application-writing-review.mjs';
 import { createFastApplyService } from './fast-apply-service.mjs';
 import { createWebsiteApplyAgent } from './website-apply-agent.mjs';
 import { createChromeHelperClient } from './chrome-helper-client.mjs';
@@ -1382,7 +1383,8 @@ async function retryCurrentBrowserPage(input,{agent=websiteApply,account=null}={
       const unsaved=job.id.startsWith('adhoc-');
       let preparedJob=job;
       let applicationPackage=(unsaved||unsolicitedFormEmployer(job.url))?null:await coverLetters.readPackage(job);
-      if(!applicationPackage?.quality?.applicationReady) {
+      const portalReady=pkg=>pkg?.quality?.applicationReady&&!portalSalaryFindings(pkg.documents).length;
+      if(!portalReady(applicationPackage)) {
         const validAdvert=observed=>observed&&sameWebPage(observed.url,job.url)&&observed.title&&observed.company&&
           (isVerifiedUnsolicitedPosting(observed)||(!observed.kind&&isCompleteJobDescription(observed.text)));
         const observed=validAdvert(capturedPosting)?capturedPosting:await agent.posting(job.id,{currentAdvert:true});
@@ -1396,10 +1398,10 @@ async function retryCurrentBrowserPage(input,{agent=websiteApply,account=null}={
           lastVerifiedAt:posting.retrievedAt};
         applicationPackage=await coverLetters.readPackage(preparedJob);
         if(unsolicited&&applicationPackage?.posting?.kind!=='unsolicited')applicationPackage=null;
-        if(!applicationPackage?.quality?.applicationReady){
+        if(!portalReady(applicationPackage)){
           agent.showDocumentReview(job.id);
-          applicationPackage=await coverLetters.prepare(preparedJob,'',{scope:'full',posting,reviewCheckpoint:agent.reviewCheckpoint(job.id)});
-          if(!applicationPackage?.quality?.applicationReady)
+          applicationPackage=await coverLetters.prepare(preparedJob,'',{scope:'full',posting,portalSalaryOnly:true,reviewCheckpoint:agent.reviewCheckpoint(job.id)});
+          if(!portalReady(applicationPackage))
             throw new Error('Independent review did not clear these documents. No files were attached.');
           if(!unsaved)jobDb.upsertApplicationPackage(job.id,applicationPackage);
         }

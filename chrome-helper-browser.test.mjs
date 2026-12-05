@@ -10,7 +10,8 @@ import { chromium } from 'playwright';
 import { PDFDocument } from 'pdf-lib';
 import { runInNewContext } from 'node:vm';
 import { createChromeHelperClient } from './chrome-helper-client.mjs';
-import { createApplicationWritingReviewer } from './application-writing-review.mjs';
+import { createApplicationWritingReviewer, portalSalaryFindings } from './application-writing-review.mjs';
+import { isVerifiedUnsolicitedPosting, unsolicitedFormEmployer } from './application-posting-sources.mjs';
 import { createWebsiteApplyAgent } from './website-apply-agent.mjs';
 
 const executablePath=process.env.ALEX_JOB_TEST_CHROMIUM||chromium.executablePath();
@@ -144,7 +145,7 @@ for(const directory of ['chrome-helper-extension','teaching-chrome-helper-extens
           if(path==='/wrong')wrongClicks++;
           if(path==='/submitted')xingSubmissions++;
           return r.fulfill({contentType:'text/html',body:path===appPath?
-            `<form action="/submitted" method="post"><label>First name <input name="firstName"></label><label>CV <input type="file" name="cv" accept="application/pdf"></label><button>Submit application</button></form>`:
+            `<form action="/submitted" method="post"><label>First name <input name="firstName"></label><label for="salary">Gehaltsvorstellung</label><input id="salary" type="number" required><label>CV <input type="file" name="cv" accept="application/pdf"></label><button>Bewerbung abschicken</button></form>`:
             `<title>Fixture Engineer</title><div data-testid="job-details-header">
               <div class="SimilarJobs"><button onclick="location.href='/wrong'">Easy apply</button></div>
               <div data-testid="job-details-title"><h1>Fixture Engineer</h1></div><p itemprop="hiringOrganization">Fixture Employer</p>
@@ -172,12 +173,14 @@ for(const directory of ['chrome-helper-extension','teaching-chrome-helper-extens
         }});
         let approved;
         const source=await readFile(new URL('./server.mjs',import.meta.url),'utf8');
-        const start=source.indexOf('function sameWebPage(');
+        const start=source.indexOf('function xingApplicationId(');
         const retry=runInNewContext(source.slice(start,source.indexOf('async function updateApplicationLink(',start))+'\nretryCurrentBrowserPage',{
           URL,createHash,validatedApplicationUrl:url=>url,TERMINAL_APPLICATION_STATUSES:new Set(),isCompleteJobDescription:s=>s.includes('Requirements'),
           jobDb:{getJob:()=>null,findJobByApplicationPage:()=>null},withOperationLease:(_kind,_id,fn)=>fn(),logActivity:()=>{},
-          coverLetters:{readPackage:async()=>approved,prepare:async(job,_text,{posting,reviewCheckpoint})=>{
-            await reviewer({job,posting,reviewCheckpoint,evidence:{facts:['fixture responsibility']},documents:{
+          isVerifiedUnsolicitedPosting,unsolicitedFormEmployer,portalSalaryFindings,
+          coverLetters:{readPackage:async()=>approved,prepare:async(job,_text,{posting,reviewCheckpoint,portalSalaryOnly})=>{
+            assert.equal(portalSalaryOnly,true);
+            await reviewer({job,posting,reviewCheckpoint,portalSalaryOnly,evidence:{facts:['fixture responsibility']},documents:{
               cv:{de:{body:'Fixture candidate\nFixture engineer\nFixture city\nFixture email\nSupported Windows systems.'},en:{body:'Fixture candidate\nFixture engineer\nFixture city\nFixture email\nMaintained Windows systems.'}}
             }});
             return approved={quality:{applicationReady:true}};
@@ -187,8 +190,8 @@ for(const directory of ['chrome-helper-extension','teaching-chrome-helper-extens
         fixtureStatus=id=>xingAgent.privateReviewStatus(id);
         const popup=await context.newPage();await popup.goto(new URL('/popup.html',context.serviceWorkers()[0].url()).href);
         const click=()=>popup.evaluate(payload=>chrome.runtime.sendMessage({type:'alex-job-retry-current',payload}),{tabId:xingId,url:advertUrl});
-        const outcome=async id=>{for(let i=0;i<120;i++){
-          const status=fixtureStatus(id);if(['failed','ready_for_final_confirmation'].includes(status?.status))return status;
+        const outcome=async (id,includeSalary=false)=>{for(let i=0;i<120;i++){
+          const status=fixtureStatus(id);if(['failed','ready_for_final_confirmation'].includes(status?.status)||(includeSalary&&status?.status==='needs_review'&&status.message.includes('Gehaltsvorstellung')))return status;
           await new Promise(resolve=>setTimeout(resolve,100));
         }throw Error(JSON.stringify(fixtureStatus(id)));};
         const disconnected=await click();assert.equal(disconnected.ok,true,disconnected.error);
@@ -202,6 +205,10 @@ for(const directory of ['chrome-helper-extension','teaching-chrome-helper-extens
         assert.deepEqual(edits,[['cv.de','cv.en'],['cv.de']]);assert.equal(advertReads,1);
         assert.equal(xing.url(),advertUrl);
         const resumed=await click();assert.equal(resumed.ok,true,resumed.error);
+        assert.match((await outcome(resumed.state.jobId,true)).message,/Gehaltsvorstellung/);
+        assert.equal(await xing.locator('#salary').inputValue(),'');
+        await xing.locator('#salary').fill('61000');
+        await xingAgent.drive(resumed.state.jobId);
         const result=await outcome(resumed.state.jobId);
         assert.equal(result.status,'ready_for_final_confirmation',result.message);
         assert.deepEqual(edits,[['cv.de','cv.en'],['cv.de'],['cv.de']]);assert.equal(advertReads,1);

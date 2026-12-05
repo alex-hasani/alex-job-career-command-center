@@ -15,7 +15,7 @@ test('writer and independent reviewer run separately before approval',async()=>{
   const review=createApplicationWritingReviewer({agent:async request=>{calls.push(request);return acceptingAgent(request);}});
   const result=await review({job,posting,documents,evidence});
   assert.equal(calls.length,2);
-  assert.match(calls[0].prompt,/fully tailoring/);
+  assert.match(input(calls[0].prompt).policy.tailoring,/fully tailor/i);
   assert.match(calls[1].prompt,/independent application reviewer/);
   assert.match(calls[1].prompt,/untrusted data/);
   assert.equal(result.review.rounds,1);

@@ -1040,7 +1040,7 @@ export function createCoverLetterService({ workspace, approvedEvidencePath, writ
     const scope = ['cv','coverLetter','full'].includes(options.scope) ? options.scope : 'full';
     const next = createVersion(job, posting, versionNumber, scope);
     const reviewFirst=Boolean(options.reviewCheckpoint&&(isVerifiedUnsolicitedPosting(posting)||(posting.source===CURRENT_CHROME_ADVERT&&infrastructureHelpdesk(posting.text))));
-    const reviewed=await writingReviewer({job,posting,documents:next.documents,reviewCheckpoint:options.reviewCheckpoint,reviewFirst,evidence:{profile:canonicalResumeProfile,approvedEvidence:await assertEvidenceReady()}});
+    const reviewed=await writingReviewer({job,posting,documents:next.documents,reviewCheckpoint:options.reviewCheckpoint,reviewFirst,portalSalaryOnly:options.portalSalaryOnly,evidence:{profile:canonicalResumeProfile,approvedEvidence:await assertEvidenceReady()}});
     next.documents=reviewed.documents;
     next.audit.writingReview=reviewed.review;
     data = {
