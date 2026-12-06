@@ -1341,6 +1341,10 @@ function sameWebPage(left,right) {
     const a=new URL(left),b=new URL(right);
     a.hash='';b.hash='';
     if(xingApplicationId(a)&&xingApplicationId(a)===xingApplicationId(b))return true;
+    const amadeusAdvert=url=>url.protocol==='https:'&&!url.port&&!url.username&&!url.password&&/^(?:www\.)?amadeus-fire\.de$/i.test(url.hostname)
+      ?url.pathname.match(/^\/jobs\/[^/]+-(\d+)\/?$/i)?.[1]:null;
+    const aAmadeus=amadeusAdvert(a),bAmadeus=amadeusAdvert(b);
+    if(aAmadeus&&aAmadeus===bAmadeus)return true;
     return a.href.replace(/\/$/,'')===b.href.replace(/\/$/,'');
   } catch { return false; }
 }
