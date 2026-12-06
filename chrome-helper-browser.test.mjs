@@ -144,8 +144,8 @@ for(const directory of ['chrome-helper-extension','teaching-chrome-helper-extens
           const path=new URL(r.request().url()).pathname;
           if(path==='/wrong')wrongClicks++;
           if(path==='/submitted')xingSubmissions++;
-          return r.fulfill({contentType:'text/html',body:path===appPath?
-            `<form action="/submitted" method="post"><label>First name <input name="firstName"></label><label for="salary">Gehaltsvorstellung</label><input id="salary" type="number" required><label>CV <input type="file" name="cv" accept="application/pdf"></label><button>Bewerbung abschicken</button></form>`:
+          return r.fulfill({contentType:'text/html; charset=utf-8',body:path===appPath?
+            `<form action="/submitted" method="post"><label>First name <input name="firstName"></label><label for="salary">Gehaltsvorstellung</label><input id="salary" type="number" required><label for="salute">Anrede</label><select id="salute" name="salutation"><option value="0">Bitte auswählen</option><option value="mrs">Mrs.</option><option value="mr">Mr.</option></select><fieldset><legend>Form of address</legend><label><input type="radio" name="courtesy" value="f">Frau</label><label><input type="radio" name="courtesy" value="m">Herr</label></fieldset><label>CV <input type="file" name="cv" accept="application/pdf"></label><button>Bewerbung abschicken</button></form>`:
             `<title>Fixture Engineer</title><div data-testid="job-details-header">
               <div class="SimilarJobs"><button onclick="location.href='/wrong'">Easy apply</button></div>
               <div data-testid="job-details-title"><h1>Fixture Engineer</h1></div><p itemprop="hiringOrganization">Fixture Employer</p>
@@ -163,7 +163,7 @@ for(const directory of ['chrome-helper-extension','teaching-chrome-helper-extens
           return run(type,payload,Math.min(limit,8000));
         });
         const preparedPath=join(folder,'Fixture CV.pdf');await writeFile(preparedPath,bytes);
-        const xingAgent=createWebsiteApplyAgent({chromeClient:client,profile:{identity:{email:'fixture@example.com',workAuthorisation:{}},applicationForm:{firstName:'Fixture'}}});
+        const xingAgent=createWebsiteApplyAgent({chromeClient:client,profile:{identity:{email:'fixture@example.com',workAuthorisation:{}},applicationForm:{firstName:'Fixture',salutation:{de:'Herr',en:'Mr'}}}});
         t.after(()=>xingAgent.close());
         xingAgent.attach=(id,job)=>xingAgent.attachFiles(id,job,{cv:preparedPath});
         const reviewer=createApplicationWritingReviewer({agent:async({prompt,outputSchema})=>{
@@ -211,6 +211,8 @@ for(const directory of ['chrome-helper-extension','teaching-chrome-helper-extens
         assert.deepEqual(edits,[['cv.de','cv.en'],['cv.de'],['cv.de']]);assert.equal(advertReads,1);
         assert.equal(new URL(xing.url()).pathname,appPath);
         assert.equal(await xing.locator('[name=firstName]').inputValue(),'Fixture');
+        assert.equal(await xing.locator('#salute').inputValue(),'mr');
+        assert.equal(await xing.locator('[name=courtesy]:checked').inputValue(),'m');
         assert.equal(await xing.locator('[name=cv]').evaluate(async el=>Array.from(new Uint8Array(await crypto.subtle.digest('SHA-256',await el.files[0].arrayBuffer())))).then(x=>Buffer.from(x).toString('hex')),createHash('sha256').update(bytes).digest('hex'));
         assert.equal(wrongClicks,0);assert.equal(xingSubmissions,0);
       }
