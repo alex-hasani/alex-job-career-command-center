@@ -1573,11 +1573,13 @@ const server = http.createServer(async (req, res) => {
     }
     if (url.pathname === '/api/email-reconciliation-request' && req.method === 'POST') {
       const input = await jsonBody(req);
+      if(input.requestId!==undefined&&(typeof input.requestId!=='string'||!/^[0-9a-f]{8}-[0-9a-f]{4}-4[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/i.test(input.requestId)))
+        throw Object.assign(new Error('Invalid Gmail update request ID.'),{status:400});
       const requestedAt = new Date().toISOString();
       const days = Math.min(7, Math.max(1, Number(input.days) || 7));
       const checkpointMetadata = jobDb.getMetadata('last_gmail_monitor_checkpoint') || jobDb.getMetadata('last_email_reconciliation');
       const prompt = buildGmailReconciliationPrompt({ days, primaryAccount:'the configured primary account', forwardedAccount:'the configured forwarding account', checkpointMetadata });
-      const request = { id:randomUUID(), status:'pending-codex', requestedAt, days, strategy:'incremental-metadata-first-v1', checkpointAt:gmailReconciliationCheckpoint(checkpointMetadata), requestedBy:'dashboard', prompt, note:'Mailbox access is intentionally delegated to the connected local assistant; the dashboard never stores mailbox credentials.' };
+      const request = { id:input.requestId||randomUUID(), status:'pending-codex', requestedAt, days, strategy:'incremental-metadata-first-v1', checkpointAt:gmailReconciliationCheckpoint(checkpointMetadata), requestedBy:'dashboard', prompt, note:'Mailbox access is intentionally delegated to the connected local assistant; the dashboard never stores mailbox credentials.' };
       await writeFile(emailReconciliationRequestPath, JSON.stringify(request, null, 2), 'utf8');
       jobDb.setMetadata('pending_email_reconciliation', JSON.stringify(request));
       res.writeHead(202, {'content-type':'application/json','cache-control':'no-store'});

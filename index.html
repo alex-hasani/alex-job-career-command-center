@@ -2165,6 +2165,7 @@
       }
       async function loadEmailSyncStatus() {
         const status = $("emailSyncStatus");
+        if ($("emailSync").disabled) return;
         try {
           const response = await fetch("/api/email-reconciliation-request?_=" + Date.now(), { cache:"no-store" });
           if (!response.ok) return;
@@ -2181,6 +2182,35 @@
           }
         } catch {}
       }
+      async function submitEmailSyncRequest(requestId,fetchRequest=fetch) {
+        let response;
+        try {
+          response = await fetchRequest("/api/email-reconciliation-request", {
+            method:"POST", headers:writeHeaders(), body:JSON.stringify({days:7,requestId}), signal:AbortSignal.timeout(20_000)
+          });
+        } catch {}
+        const data = await response?.json().catch(()=>null);
+        const matches = request => request?.id===requestId && typeof request.prompt==="string" && Number.isFinite(Date.parse(request.requestedAt));
+        if (response?.ok && matches(data?.request)) return data.request;
+        if (response?.status===409 && data?.code==="STALE_CLIENT") {
+          await forceAppReload("");
+          throw new Error("The dashboard changed and is reloading. Try again after it reloads.");
+        }
+        if (response?.status===401 || response?.status===403)
+          throw new Error("Your session could not authorize this request. Reload the dashboard and sign in again if asked.");
+        if (response && response.status>=400 && response.status<500 && data?.error)
+          throw new Error(data.error);
+        // The server might have received the POST even if its response was lost.
+        // Read back this exact request; never retry the write automatically.
+        try {
+          const confirmation=await fetchRequest("/api/email-reconciliation-request", {cache:"no-store", signal:AbortSignal.timeout(8_000)});
+          if (confirmation.ok) {
+            const recorded=(await confirmation.json()).request;
+            if (matches(recorded)) return recorded;
+          }
+        } catch {}
+        throw new Error("Could not confirm the Gmail update request. Check that Alex Job is reachable, then try again.");
+      }
       async function requestEmailSync() {
         const button = $("emailSync");
         const status = $("emailSyncStatus");
@@ -2188,12 +2218,10 @@
         status.className = "pending";
         status.textContent = "Recording a secure seven-day reconciliation request...";
         try {
-          const response = await fetch("/api/email-reconciliation-request", { method:"POST", headers:writeHeaders(), body:JSON.stringify({ days:7 }) });
-          const data = await readWriteResponse(response);
-          if (!response.ok) throw new Error(data.error || "The email reconciliation request could not be recorded.");
-          try { await navigator.clipboard.writeText(data.request.prompt); } catch {}
+          const request = await submitEmailSyncRequest(crypto.randomUUID());
+          try { await navigator.clipboard.writeText(request.prompt); } catch {}
           status.className = "success";
-          status.textContent = "Request recorded " + new Date(data.request.requestedAt).toLocaleString("en-GB") + ". Open this Codex project and run the copied request; the dashboard cannot directly reuse ChatGPT Gmail credentials.";
+          status.textContent = "Request recorded " + new Date(request.requestedAt).toLocaleString("en-GB") + ". Open this Codex project and run the copied request; the dashboard cannot directly reuse ChatGPT Gmail credentials.";
         } catch (error) {
           status.className = "";
           status.textContent = error.message;
