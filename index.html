@@ -476,6 +476,16 @@
         font-size: 16px;
         letter-spacing: -0.02em;
       }
+      .job-new {
+        margin-inline-start: .45em;
+        color: #11633d;
+        background: #d7f6e5;
+        font-size: .68em;
+        font-weight: 800;
+        padding: .12em .42em;
+        border-radius: .35em;
+        white-space: nowrap;
+      }
       .company {
         margin: 3px 0 0;
         color: #526681;
@@ -1791,9 +1801,12 @@
           if (!existing) { grouped.set(key, job); continue; }
           const winner = postingQuality(job) > postingQuality(existing) ? job : existing;
           const other = winner === job ? existing : job;
-          grouped.set(key, { ...winner, sources:[...new Set([...(winner.sources || [winner.source]), ...(other.sources || [other.source])].filter(Boolean))] });
+          grouped.set(key, { ...winner, newlyDiscovered:winner.newlyDiscovered===true&&other.newlyDiscovered===true, sources:[...new Set([...(winner.sources || [winner.source]), ...(other.sources || [other.source])].filter(Boolean))] });
         }
         return [...grouped.values()];
+      }
+      function jobTitleHtml(job) {
+        return escapeHtml(job.title) + (job.newlyDiscovered === true ? ' <small class="job-new">NEW</small>' : '');
       }
       function newestTimestamp(job) {
         for (const value of [job.posted, job.foundAt, job.lastSeenAt, job.applicationStatusChangedAt]) {
@@ -1908,7 +1921,9 @@
         const detail = escapeHtml(hasFullStoredJd ? storedJd : "A complete JD has not been stored yet. Open Prepare application to retrieve it from the exact posting; if the source blocks retrieval, paste the complete JD there.");
         const sourceList = [...new Set(j.sources || [j.source])].filter(Boolean);
         const checkedAt = j.lastVerifiedAt || j.lastSeenAt || j.foundAt || null;
-        const sourceCheck = j.lastVerifiedAt
+        const sourceCheck = j.savedVacancyCheck
+          ? `${({ OPEN:"Open when checked", CLOSED:"Closure confirmed", UNKNOWN:"Availability not confirmed" })[j.savedVacancyCheck.status] || "Availability not confirmed"} · ${formatDateTime(new Date(j.savedVacancyCheck.checkedAt))}`
+          : j.lastVerifiedAt
           ? `Verified ${new Date(j.lastVerifiedAt).toLocaleDateString("en-GB")}`
           : checkedAt
             ? `Source checked ${new Date(checkedAt).toLocaleDateString("en-GB")}`
@@ -1922,7 +1937,7 @@
         const drivingRoute = `https://www.google.com/maps/dir/?api=1&origin=${encodeURIComponent(routeOrigin)}&destination=${encodeURIComponent(destination)}&travelmode=driving`;
         const transitRoute = `https://www.google.com/maps/dir/?api=1&origin=${encodeURIComponent(routeOrigin)}&destination=${encodeURIComponent(destination)}&travelmode=transit`;
         return `<article class="panel job" id="job-${escapeHtml(j.id)}">
-          <div class="jobtop"><div><h3>${escapeHtml(j.title)}</h3><p class="company">${escapeHtml(j.company)} · ${escapeHtml(j.location)}</p></div><div class="jobtop-actions"><a class="open" href="${url}" target="_blank" rel="noopener"${target.url ? "" : ' title="Exact application URL was not supplied; opens a targeted application-page search."'}>Apply ↗</a><button class="share-job" type="button" data-job-id="${escapeHtml(j.id)}">Share</button></div></div>
+          <div class="jobtop"><div><h3>${jobTitleHtml(j)}</h3><p class="company">${escapeHtml(j.company)} · ${escapeHtml(j.location)}</p></div><div class="jobtop-actions"><a class="open" href="${url}" target="_blank" rel="noopener"${target.url ? "" : ' title="Exact application URL was not supplied; opens a targeted application-page search."'}>Apply ↗</a><button class="share-job" type="button" data-job-id="${escapeHtml(j.id)}">Share</button></div></div>
           <p class="origin"><b>Source${sourceList.length > 1 ? "s" : ""}:</b> ${sourceList.map(escapeHtml).join(" · ")} ${j.url ? `· ${escapeHtml(host(j.url))}` : ""}${j.verified ? " · verified posting" : ""}</p>
           <div class="tags"><span class="tag match">${interviewFit}% interview fit</span><span class="tag">${opportunity}% opportunity quality</span><span class="tag ${priorityClass}">${escapeHtml(priority)}</span>${j.careerChangePossible ? '<span class="tag agent-badge">Quereinstieg möglich</span>' : ""}<span class="tag">${escapeHtml(j.workType)}</span><span class="tag">${j.remote ? "Remote / hybrid" : "On-site / not stated"}</span><span class="tag">${escapeHtml(j.rawLanguage)}</span>${j.origin === "agent" ? '<span class="tag agent-badge">Verified tracker</span>' : ""}${j.active === false ? '<span class="tag">Unavailable after rechecks</span>' : ""}</div>
           <div class="strategy-summary"><div><b>Interview fit</b><strong>${interviewFit}/100</strong></div><div><b>Opportunity</b><strong>${opportunity}/100</strong></div><div><b>Priority</b><strong>${escapeHtml(priority)}</strong></div><div><b>Assessment</b><strong>${escapeHtml(j.assessmentConfidence || "Provisional")}</strong></div></div>
@@ -1944,7 +1959,7 @@
           return `<section class="board-column status-${slug}" data-status="${escapeHtml(status)}"><h3>${escapeHtml(status)}<span>${items.length}</span></h3>${items.map(j => {
             const history = j.applicationHistory || [];
             const newest = newestTimestamp(j);
-            return `<article class="board-card"><h4>${escapeHtml(j.title)}</h4><p>${escapeHtml(j.company)} · ${escapeHtml(j.location)} · ${weightedMatch(j)}%</p><p><b>Newest activity:</b> ${escapeHtml(newest ? formatDateTime(new Date(newest)) : "date not recorded")}${history.length ? ` · ${history.length} history event${history.length === 1 ? "" : "s"}` : ""}</p><p class="board-note">${escapeHtml(j.applicationComment || "No application note recorded.")}</p><select class="application-status-control" data-job-id="${escapeHtml(j.id)}">${statuses.map(s => `<option${s === j.applicationStatus ? " selected" : ""}>${s}</option>`).join("")}</select><div class="board-actions"><button class="board-review" type="button" data-job-id="${escapeHtml(j.id)}">Review full record</button><a class="open" href="${escapeHtml(applicationUrl(j))}" target="_blank" rel="noopener">Apply ↗</a></div></article>`;
+            return `<article class="board-card"><h4>${jobTitleHtml(j)}</h4><p>${escapeHtml(j.company)} · ${escapeHtml(j.location)} · ${weightedMatch(j)}%</p><p><b>Newest activity:</b> ${escapeHtml(newest ? formatDateTime(new Date(newest)) : "date not recorded")}${history.length ? ` · ${history.length} history event${history.length === 1 ? "" : "s"}` : ""}</p><p class="board-note">${escapeHtml(j.applicationComment || "No application note recorded.")}</p><select class="application-status-control" data-job-id="${escapeHtml(j.id)}">${statuses.map(s => `<option${s === j.applicationStatus ? " selected" : ""}>${s}</option>`).join("")}</select><div class="board-actions"><button class="board-review" type="button" data-job-id="${escapeHtml(j.id)}">Review full record</button><a class="open" href="${escapeHtml(applicationUrl(j))}" target="_blank" rel="noopener">Apply ↗</a></div></article>`;
           }).join("") || '<span class="muted">No roles</span>'}</section>`;
         }).join("")}</div>`;
       }
@@ -2088,6 +2103,10 @@
         $("agentCount").textContent = data.agentLeadCount || 0;
         $("dbCount").textContent = databaseStats.total || jobs.length;
         $("dbStatus").textContent = `${databaseStats.active ?? jobs.filter(job => job.active !== false).length} active · ${databaseStats.archived ?? jobs.filter(job => job.active === false).length} archived`;
+        if(data.savedVacancyReview){
+          const review=data.savedVacancyReview;
+          $("dbStatus").textContent+=` · Saved: ${review.checked} checked, ${review.closed} closed, ${review.unknown} inconclusive, ${review.remaining} outside this check batch`;
+        }
         const conversion = databaseStats.conversion || {};
         $("outcomeSummary").textContent = conversion.applications
           ? `${conversion.applications} tracked applications · ${conversion.interviews || 0} current interview/offer outcomes · application-to-interview ${conversion.applicationToInterview ?? "not enough data"}% · interview-to-offer ${conversion.interviewToOffer ?? "not enough data"}%. Treat this as directional until stage-history cohorts are large enough.`

@@ -6,6 +6,7 @@ import { fileURLToPath } from 'node:url';
 import { basename, dirname, join, extname, resolve } from 'node:path';
 import { createHash, randomUUID } from 'node:crypto';
 import { openJobDatabase } from './job-database.mjs';
+import { readVacancyPublishers, recheckSavedVacancies } from './vacancy-verification-run.mjs';
 import { createCoverLetterService, isCompleteJobDescription } from './cover-letter-generator.mjs';
 import { isVerifiedUnsolicitedPosting, unsolicitedFormEmployer } from './application-posting-sources.mjs';
 import { portalSalaryFindings } from './application-writing-review.mjs';
@@ -1142,6 +1143,7 @@ async function providerDirectory(query, location) {
   });
 }
 async function search(params, onProgress = () => {}, refreshId = randomUUID(), signal) {
+  const runStartedAt=new Date().toISOString();
   const throwIfStopped = () => { if (signal?.aborted) throw (signal.reason instanceof Error ? signal.reason : new Error('Live refresh stopped safely after reaching its time limit')); };
   onProgress({ progress:3, phase:'Preparing saved SQLite records', completedSources:0, totalSources:0 });
   throwIfStopped();
@@ -1191,7 +1193,12 @@ async function search(params, onProgress = () => {}, refreshId = randomUUID(), s
     { source:'Job Search Agent', status:'ok', count:saved.length },
     ...results.map(({source,status,message,jobs,latencyMs,checkedAt}) => ({source,status,message,count:jobs.length,latencyMs,checkedAt}))
   ];
-  const data = { refreshedAt:new Date().toISOString(), query, location, profile:{ title:'Infrastructure Engineer / Systems Administrator', workAuthorisation:'Loaded from the private local profile', skills:Object.keys(profile.skills) }, sourceStatus, directSources:await providerDirectory(query, location), agentLeadCount:saved.length, jobs:jobDb.listJobs({ includeInactive:true }).filter(isTechnicalRole).map(assessJob), databaseStats:jobDb.stats() };
+  onProgress({progress:87,phase:'Rechecking saved vacancies',completedSources,totalSources});
+  const candidates=jobDb.listJobs({includeInactive:true}).filter(isTechnicalRole);
+  const savedVacancyReview=await recheckSavedVacancies(candidates.filter(job=>job.firstSeenAt<runStartedAt),{
+    publishers:await readVacancyPublishers(workspace,'it'),signal,record:jobDb.recordSavedVacancyCheck
+  });
+  const data = { refreshedAt:new Date().toISOString(), query, location, savedVacancyReview, profile:{ title:'Infrastructure Engineer / Systems Administrator', workAuthorisation:'Loaded from the private local profile', skills:Object.keys(profile.skills) }, sourceStatus, directSources:await providerDirectory(query, location), agentLeadCount:saved.length, jobs:jobDb.listJobs({ includeInactive:true }).filter(isTechnicalRole).map(job=>({...assessJob(job),newlyDiscovered:Boolean(job.firstSeenAt&&job.firstSeenAt>=runStartedAt)})), databaseStats:jobDb.stats() };
   onProgress({ progress:90, phase:'Saving SQLite database', completedSources, totalSources });
   throwIfStopped();
   await writeFile(liveDatabasePath, JSON.stringify(data, null, 2), 'utf8');
@@ -1220,7 +1227,7 @@ async function loadDatabase(params) {
   }
   const query = params.get('query') || cached?.query || profile.defaultQuery;
   const location = params.get('location') || cached?.location || 'Germany';
-  return { refreshedAt:cached?.refreshedAt || null, query, location, sourceStatus:jobDb.latestProviderRuns().length ? [{source:'Job Search Agent',status:'ok',count:saved.length}, ...jobDb.latestProviderRuns()] : (cached?.sourceStatus || [{source:'Job Search Agent',status:'ok',count:saved.length}]), directSources:await providerDirectory(query, location), agentLeadCount:saved.length, jobs, databaseStats:jobDb.stats(), savedSearches, activeSavedSearchId };
+  return { refreshedAt:cached?.refreshedAt || null, query, location, savedVacancyReview:cached?.savedVacancyReview, sourceStatus:jobDb.latestProviderRuns().length ? [{source:'Job Search Agent',status:'ok',count:saved.length}, ...jobDb.latestProviderRuns()] : (cached?.sourceStatus || [{source:'Job Search Agent',status:'ok',count:saved.length}]), directSources:await providerDirectory(query, location), agentLeadCount:saved.length, jobs, databaseStats:jobDb.stats(), savedSearches, activeSavedSearchId };
 }
 function refreshStatus(job) {
   const elapsedSeconds = Math.max(0, Math.round((Date.now() - job.startedAt) / 1000));

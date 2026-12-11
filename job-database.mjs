@@ -518,6 +518,7 @@ export function openJobDatabase(path) {
         availabilityStatus:row.availability_status,
         active:Boolean(row.active),
         canonicalKey:row.canonical_key,
+        firstSeenAt:row.first_seen,
         lastSeenAt:row.last_seen,
         applicationPackage:packagesByJob.get(row.job_id) || null
       });
@@ -597,6 +598,21 @@ export function openJobDatabase(path) {
     return getJob(jobId);
   }
 
+  function recordSavedVacancyCheck(job,check) {
+    const current=getJob(job.id);
+    if(!current||current.url!==job.url||current.applicationStatus!==job.applicationStatus||current.lifecycleStatus==='archived')return false;
+    if(check.status==='CLOSED'&&current.applicationStatus==='Not recorded'){
+      const row=db.prepare('SELECT canonical_url FROM jobs WHERE job_id=? LIMIT 1').get(job.id);
+      if(selectIdentityRecords.all(job.id,row?.canonical_url||'',row?.canonical_url||'').some(item=>item.application_status!=='Not recorded'))return false;
+      updateApplication(job.id,{applicationStatus:'Case Closed',applicationStatusChangedAt:check.checkedAt,
+        changeSource:'system:saved-vacancy-check',savedVacancyCheck:check});
+      return true;
+    }
+    db.prepare(`UPDATE jobs SET payload_json=json_set(payload_json,'$.savedVacancyCheck',json(?))
+      WHERE job_id=? AND json_extract(payload_json,'$.url')=?`).run(JSON.stringify(check),job.id,job.url);
+    return check.status!=='CLOSED';
+  }
+
   function upsertApplicationPackage(jobId, applicationPackage) {
     const existing = db.prepare('SELECT created_at AS createdAt FROM application_packages WHERE job_id=?').get(jobId);
     const timestamp = applicationPackage.updatedAt || nowIso();
@@ -665,5 +681,5 @@ export function openJobDatabase(path) {
     return { total, active, archived:total-active, applicationPackages, byStatus, conversion, database:'SQLite' };
   }
 
-  return { db, importAgentJobs, saveRefresh, listJobs, listJobState, getJob, updateApplication, expireStaleAppliedApplications, deduplicateJobs, upsertApplicationPackage, packagesByJobId, latestProviderRuns, listSavedSearches, saveSearch, deleteSearch, setMetadata, getMetadata, stats, migrateStatusLabel, repairApplicationStateFromEvents, enrichPayloads };
+  return { db, importAgentJobs, saveRefresh, listJobs, listJobState, getJob, updateApplication, recordSavedVacancyCheck, expireStaleAppliedApplications, deduplicateJobs, upsertApplicationPackage, packagesByJobId, latestProviderRuns, listSavedSearches, saveSearch, deleteSearch, setMetadata, getMetadata, stats, migrateStatusLabel, repairApplicationStateFromEvents, enrichPayloads };
 }

@@ -262,6 +262,66 @@ export async function runVacancyVerification(jobs,{runId,runStartedAt,publishers
     actionableIds:distinct.map(job=>job.id),observations};
 }
 
+// Saved listings get an availability check, not permission to apply. An
+// unsupported source can establish closure only from its exact structured
+// listing. A missing page, login wall or redirect alone is inconclusive.
+export async function inspectSavedVacancy(job,{publishers=[],fetchPage=safePublicFetch,now=()=>new Date(),signal}={}){
+  const page=exactUrl(job.url);
+  const result=(status,reason)=>({status,reason,checkedAt:now().toISOString()});
+  if(!page)return result('UNKNOWN','no-public-posting');
+  if(publisherFor(page,publishers)){
+    const observed=await inspectAuthoritativeVacancy(job,{publishers,fetchPage,now,signal});
+    const status=classifyVacancyObservation(observed);
+    if(observed.httpStatus!==404&&['CLOSED_CONFIRMED','EXPIRED'].includes(status))
+      return result('CLOSED',status==='EXPIRED'?'publisher-deadline-passed':'publisher-confirmed-closed');
+    if(status==='OPEN_VERIFIED')return result('OPEN','publisher-confirmed-open');
+    return result('UNKNOWN',observed.reason||'availability-inconclusive');
+  }
+  try{
+    const response=await fetchPage(page.href,{...READ_ONLY,signal,redirect:'error'});
+    if(!response.ok||exactUrl(response.url||page.href)?.href!==page.href)return result('UNKNOWN','posting-not-readable');
+    const html=await response.text();
+    if(challenge.test(visible(html)))return result('UNKNOWN','access-restricted');
+    const entries=postings(html).filter(item=>exactUrl(item.url,page)?.href===page.href&&
+      normalized(item.title)&&normalized(item.title)===normalized(job.title)&&
+      normalized(item.hiringOrganization?.name)&&normalized(item.hiringOrganization.name)===normalized(job.company)&&
+      (!job.requisition||String(item.identifier?.value||'')===String(job.requisition)));
+    if(entries.length!==1)return result('UNKNOWN','exact-posting-identity-not-established');
+    const entry=entries[0],localities=[entry.jobLocation].flat().map(item=>normalized(item?.address?.addressLocality)).filter(Boolean);
+    const city=normalized(String(job.location||'').split(',')[0]);
+    if(localities.length&&city&&!localities.includes(city))return result('UNKNOWN','exact-posting-location-conflicts');
+    const deadline=typeof entry.validThrough==='string'&&/(?:Z|[+-]\d{2}:\d{2})$/i.test(entry.validThrough)?Date.parse(entry.validThrough):NaN;
+    if(closed.test(visible(entry.description||'')))return result('CLOSED','exact-listing-explicitly-closed');
+    if(deadline<=now().getTime())return result('CLOSED','exact-listing-deadline-passed');
+    if(deadline>now().getTime())return result('OPEN','exact-listing-deadline-still-open');
+    return result('UNKNOWN','no-explicit-availability');
+  }catch(error){
+    if(signal?.aborted)throw error;
+    return result('UNKNOWN','posting-not-readable');
+  }
+}
+
+export async function recheckSavedVacancies(jobs,{limit=24,inspect=inspectSavedVacancy,record=()=>{},...options}={}){
+  const candidates=jobs.filter(job=>job.url&&job.lifecycleStatus!=='archived'&&
+    ['Not recorded','Preparing','Stashed'].includes(job.applicationStatus||'Not recorded'))
+    .sort((a,b)=>String(a.savedVacancyCheck?.checkedAt||'').localeCompare(String(b.savedVacancyCheck?.checkedAt||''))||
+      String(a.firstSeenAt||'').localeCompare(String(b.firstSeenAt||''))||String(a.id).localeCompare(String(b.id)));
+  const selected=candidates.slice(0,limit),summary={checked:0,open:0,closed:0,unknown:0,remaining:candidates.length-selected.length};
+  for(let offset=0;offset<selected.length;offset+=6){
+    options.signal?.throwIfAborted();
+    const batch=selected.slice(offset,offset+6);
+    const outcomes=await Promise.all(batch.map(job=>inspect(job,options)));
+    for(let i=0;i<batch.length;i++){
+      const state=outcomes[i];
+      summary.checked++;
+      summary[state.status.toLowerCase()]++;
+      if(state.status==='CLOSED'&&record(batch[i],state)!==true){summary.closed--;summary.unknown++;}
+      else if(state.status!=='CLOSED')record(batch[i],state);
+    }
+  }
+  return summary;
+}
+
 export async function assertOpenVacancyBeforeSubmission(job,{workspace,track,publishers,fetchPage,now,channel,recipient,message}={}){
   if(!job?.id)throw Object.assign(new Error('The saved application could not be matched to an exact vacancy. Nothing was submitted.'),{status:409,code:'OPEN_VACANCY_REQUIRED'});
   const observation=await inspectAuthoritativeVacancy(job,{publishers:publishers??await readVacancyPublishers(workspace,track),fetchPage,now});
