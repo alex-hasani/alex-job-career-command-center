@@ -2,6 +2,7 @@ import { DatabaseSync } from 'node:sqlite';
 import { createHash, generateKeyPairSync, randomBytes, randomUUID, scrypt as scryptCallback, timingSafeEqual } from 'node:crypto';
 import { promisify } from 'node:util';
 import { mkdir, readFile, stat, writeFile } from 'node:fs/promises';
+import { createRequire } from 'node:module';
 import { existsSync, mkdirSync } from 'node:fs';
 import { basename, dirname, extname, isAbsolute, join, resolve, sep } from 'node:path';
 import { fileURLToPath, pathToFileURL } from 'node:url';
@@ -774,9 +775,12 @@ export function createUserSpaceRouter({ root, workspace, databasePath=join(works
       }
       const [name, contentType] = staticEntry;
       const content = await readFile(join(root, name));
+      const {version} = createRequire(import.meta.url)('./package.json');
+      const versionLabel = ['/', '/user-space', '/user-space/'].includes(url.pathname) && /^\d+\.\d+\.\d+(?:[-+][\w.+-]+)?$/.test(version)
+        ? ` <small class="landing-version">v${version}</small>` : '';
       const dashboardPolicy=(url.pathname==='/dashboard'||url.pathname==='/index.html')?"default-src 'self'; connect-src 'self'; img-src 'self' data:; style-src 'self' 'unsafe-inline'; script-src 'self' 'unsafe-inline'; base-uri 'none'; frame-ancestors 'none'; form-action 'self'":null;
       res.writeHead(200, securityHeaders({ 'content-type':contentType, ...(dashboardPolicy?{'content-security-policy':dashboardPolicy}:{}) }));
-      res.end(content);
+      res.end(name === 'user-space.html' ? content.toString('utf8').replace('<!-- landing-version -->', versionLabel) : content);
       return true;
     }
     if (!url.pathname.startsWith('/api/user-space/')) return false;

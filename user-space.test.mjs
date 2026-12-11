@@ -89,7 +89,7 @@ test('ATS refinement prioritizes only source evidence and keeps missing terms re
 test('landing copy states the career outcome and preserves the evidence-only promise', async () => {
   const html = await readFile(new URL('./user-space.html', import.meta.url), 'utf8');
   assert.match(html, /<title>Alex Job<\/title>/);
-  assert.match(html, /<h1>Alex Job<\/h1>/);
+  assert.match(html, /<h1>Alex Job<!-- landing-version --><\/h1>/);
   assert.match(html, /Turn your real experience into interview-ready applications\./);
   assert.match(html, /using only your verified skills, experience, and achievements\./);
   assert.match(html, /href="\/dashboard"/);
@@ -144,7 +144,7 @@ test('document and skill panels render account assets and mobile admin actions s
   assert.doesNotMatch(client,/documents\.map\(document=>/);
   assert.ok(client.indexOf('renderApplicationProfile(data.applicationProfile')<client.indexOf('renderDocuments(data.documents'));
   assert.match(css,/\.admin-user \.account-actions\{grid-template-columns:1fr\}/);
-  assert.match(html,/user-space\.js\?v=35/);assert.match(html,/user-space\.css\?v=35/);
+  assert.match(html,/user-space\.js\?v=35/);assert.match(html,/user-space\.css\?v=36/);
   assert.match(worker,/alex-job-shell-v35-account-library/);assert.match(worker,/url\.pathname\.startsWith\("\/api\/"\)/);assert.match(worker,/url\.pathname\.startsWith\("\/user-space"\)/);
 });
 
@@ -188,7 +188,7 @@ test('open dashboard pages continuously verify the login session', async () => {
 
 test('root is the account landing page and the dashboard redirects signed-out visitors', async () => {
   const directory = await mkdtemp(join(tmpdir(), 'alex-job-user-space-routes-'));
-  await writeFile(join(directory, 'user-space.html'), '<h1>Account landing</h1>');
+  await writeFile(join(directory, 'user-space.html'), '<h1>Alex Job<!-- landing-version --></h1>');
   await writeFile(join(directory, 'index.html'), '<h1>Dashboard</h1>');
   await writeFile(join(directory, 'user-space.js'), '');
   await writeFile(join(directory, 'user-space.css'), '');
@@ -199,7 +199,8 @@ test('root is the account landing page and the dashboard redirects signed-out vi
     const landing = response();
     assert.equal(await router.handle(request, landing, new URL('http://127.0.0.1/')), true);
     assert.equal(landing.status, 200);
-    assert.match(landing.body, /Account landing/);
+    const {version} = JSON.parse(await readFile(new URL('./package.json', import.meta.url), 'utf8'));
+    assert.ok(landing.body.includes(`<h1>Alex Job <small class="landing-version">v${version}</small></h1>`));
     assert.doesNotMatch(landing.headers['content-security-policy'], /unsafe-inline/);
 
     const profile = response();
